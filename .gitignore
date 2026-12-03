@@ -1,0 +1,6 @@
+data/
+weights/
+.venv/
+runs/
+cvat_package/*/
+__pycache__/

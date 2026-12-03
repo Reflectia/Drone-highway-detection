@@ -1,0 +1,5 @@
+{
+  "_note": "ASSUMPTIONS - the real FOV of each video is unknown. Replace the values (per video if known). fov_deg is measured along the LONGER image side, so it is valid for both landscape and portrait frames.",
+  "default": {"fov_deg": 74.0, "car_length_m": 4.5},
+  "videos": {}
+}

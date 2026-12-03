@@ -1,0 +1,60 @@
+# Experiment config: choose the model to TRAIN and the model to TEST here.
+#   python -m detector.train                       # uses train.model below
+#   python -m detector.train --model fastestdet    # command line wins over this file
+#   python -m detector.evaluate                    # uses test.model and its weights below
+#   python -m detector.evaluate --model centernet --weights runs/x/best.pt
+# Priority for every setting:  command line  >  train:/test: section  >  models.<name> section  >  built-in default.
+# null = "not set here, take the next level". Another file: --config path/to/other.yaml
+
+train:
+  model: fastestdet            # centernet | fastestdet  (any key of `models:` below)
+  val: [none]                  # held-out video id(s) or [none]. e.g. [3405804-hd_1920_1080_30fps]
+  overfit: 0                   # N > 0: sanity check on N frames, no augmentation, validate on the same frames
+  epochs: 60
+  iters: 100                   # steps per epoch
+  batch: 16
+  workers: 4
+  val_every: 5
+  labels: labels_cvat          # folder under data/ with the corrected labels
+  name: null                   # run folder runs/<name>; null = <model>_final | <model>_val_<id> | <model>_overfit
+  imgsz: null                  # null = value of the model below
+  lr: null
+  thr: null                    # score threshold used for validation during training
+  scale: null                  # upscale frames before tiling at validation
+  tile: null
+
+test:
+  model: fastestdet            # which model to evaluate; its weights are taken from `weights:` below
+  weights:                     # checkpoint per model (a path given with --weights wins)
+    centernet: runs/centernet_final/best.pt
+    fastestdet: runs/fastestdet_final/best.pt
+  split: test
+  video: null                  # list of video ids to restrict to, or null for all
+  labels: labels_cvat
+  fps: 6.0                     # frame rate the frames were extracted at (false alarms per minute)
+  thr: null                    # null = value of the model below
+  scale: null
+  tile: null
+
+# Model definitions. type + build arguments, then per-model run defaults (imgsz, lr, tile, scale, thr).
+# Each model has fewer than 500,000 parameters (train.py asserts it).
+models:
+  centernet:                   # main model, 80K params, stride-4 heatmap head
+    type: centernet
+    backbone: mobilenetv3_small_050   # timm name, truncated at stride 16
+    pretrained: true
+    neck_ch: 32
+    imgsz: 512
+    lr: 2.0e-3
+    tile: 640
+    scale: 1.0
+    thr: 0.3
+
+  fastestdet:                  # baseline, 234K params (1 class), single stride-16 head
+    type: fastestdet
+    init: coco                 # coco = upstream COCO weights (class branch dropped) | imagenet = backbone only | none
+    imgsz: 512                 # must be a multiple of 32
+    lr: 1.0e-3
+    tile: 640                  # multiple of 32
+    scale: 1.0
+    thr: 0.3                   # obj score is IoU-like and usually lower than a heatmap peak: tune on validation
