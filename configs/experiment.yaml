@@ -49,7 +49,7 @@ models:
     lr: 2.0e-3
     tile: 640
     scale: 1.0
-    thr: 0.3
+    thr: 0.225                 # average of the two folds' best-F1 thresholds (docs/notes.md 11.2); cn075 0.20, cn100 0.25
 
   fastestdet:                  # baseline, 234K params (1 class), single stride-16 head
     type: fastestdet
@@ -59,7 +59,7 @@ models:
     lr: 1.0e-3
     tile: 640                  # multiple of 32
     scale: 1.0
-    thr: 0.3                   # obj score is IoU-like and usually lower than a heatmap peak: tune on validation
+    thr: 0.425                 # average of the two folds' best-F1 thresholds at scale 1.0 (docs/notes.md 11.2)
 
   fastestdet_s8:               # FastestDet, MODIFIED: stride-8 grid (not the published architecture)
     type: fastestdet
@@ -69,4 +69,4 @@ models:
     lr: 1.0e-3
     tile: 640
     scale: 1.0
-    thr: 0.3
+    thr: 0.70                  # average of the two folds' best-F1 thresholds (docs/notes.md 11.2)

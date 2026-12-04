@@ -2,7 +2,7 @@
 
 Single-class (`vehicle`) detector for drone video, with fewer than 500,000 parameters.
 Pipeline: extract frames -> pseudo-label -> correct in CVAT -> train -> evaluate.
-Task conditions, decisions and results are in [notes.md](notes.md); read it first.
+Task conditions, decisions and results are in [notes.md](docs/notes.md); read it first.
 
 ## Setup
 
@@ -18,7 +18,7 @@ python -c "import torch; print(torch.cuda.is_available())"   # must print True
 Installing other packages can replace the CUDA build of torch with a CPU one; if that happens, run
 `pip install --force-reinstall --no-deps torch torchvision --index-url https://download.pytorch.org/whl/cu124`.
 
-Behind an HTTPS-intercepting network, see "Environment notes" in `notes.md` (CA bundle).
+Behind an HTTPS-intercepting network, see "Environment notes" in `docs/notes.md` (CA bundle).
 
 ## Data layout
 
@@ -50,7 +50,7 @@ Run everything from the project root with the venv active.
    ```
    (`scripts/auto_label.py` is the simpler YOLOv8x-only labeler.)
 3. **Build CVAT packages**, one per video, then import and correct them in CVAT
-   (output in `data/cvat_package/`; steps in [docs/cvat.md](docs/cvat.md)):
+   (output in `data/cvat_package/`):
    ```
    python scripts/make_cvat_package.py --labels labels_v3 --split test
    python scripts/make_cvat_package.py --labels labels_v3 --split train

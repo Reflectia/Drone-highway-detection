@@ -63,29 +63,28 @@ All of them are reported overall and per range:
 - Layout: `data/train/*.mp4`, `data/test/*.mp4` (videos); `data/images/{train,test}` (frames);
   `data/labels/{train,test}` (YOLO txt, class 0); `runs/` (outputs); `weights/` (YOLOv8x, RT-DETR-L).
 - **Train = 4 videos, test = 2 videos.** Splits are always **by video, never by frame** (frames 1/6 s apart are near duplicates).
-- Validation during development: **2 runs (decision), each trains on 3 videos and validates on the 4th**:
+- Validation during development: **2 runs, each trains on 3 videos and validates on the 4th**:
   - run 1: validate on **8457857** (top-down, the 0-200 m range at first, see above): `--val 8457857-hd_1920_1080_24fps`
-    (**changed 2026-12-03** from 3405804, whose labels are incomplete; labels of 8457857 look complete)
-  - **Decision: 3405804 stays in TRAINING with its current (incomplete) labels.** Known risk: its unlabeled bus, cars and
-    motorcycles act as negatives. If results look odd on dense scenes, correct a subset of it or leave it out.
-  - run 2: validate on **8968356** (oblique by the script, the 200-400 m range): `--val 8968356-hd_1920_1080_30fps`
-  - the oblique video 5382494 stays in the training set in both runs (the other oblique train video, 8968356, is the validation video in run 2).
-  - Caveat: 8968356 is ~326 m only at the assumed 74 deg FOV (~426 m at 60 deg, ~246 m at 90 deg), so its bin depends on the FOV.
-  - These runs are for choosing settings (threshold, epochs); their scores are lower than the final model's.
-  The other two LOVO folds (8457857, 5382494 held out) are optional.
+    (labels of 8457857 look more complete than 3405804).
+  - **Decision: 3405804 stays in TRAINING with its current (incomplete) labels.**
+  - run 2: validate on **8968356** (oblique by the script, the 200-400 m range): `--val 8968356-hd_1920_1080_30fps`.
+  - These runs are for choosing settings (threshold, epochs).
   Final model: train on all 4 train videos (`--val none`), then **run the test set once**.
-- Test frames: 13722963 (184), 2836001 (58). The user is also looking for more long-range test footage.
+- Test frames: 13722963 (184), 2836001 (58). New 2836001 video is added to the test set, to have all 0-400 m range for evaluation.
 
 ## 6. Labeling (decisions)
 - Auto-labeler: **YOLOv8x + SAHI** (`scripts/auto_label.py`), currently 320 px tiles, 25% overlap, conf 0.25.
-  The first run (640 px tiles) was too weak (many vehicles missed), its output is kept in `data/labels_v1_640/`.
+  The first run (640 px tiles) was too weak (many vehicles missed).
 - Upgrade: **ensemble of YOLOv8x + RT-DETR-L, each also on the flipped frame, fused with WBF**
   (`scripts/auto_label_ensemble.py`, output `data/labels_v3/`). A trial gave much better recall, with some
   false boxes and merged neighbours.
-- **Pseudo-label quality, measured on test video 2836001** (ensemble v3 labels judged against the manually corrected
-  labels in `data/labels_cvat/`, IoU>=0.5, 58 frames). Reproduce with
+- **Pseudo-label quality** 
+  
+  **Test video 2836001** (ensemble v3 labels judged against the manually corrected labels in `data/labels_cvat/`, IoU>=0.5, 58 frames). Reproduce with
   `python scripts/compare_labels.py --old labels_v3 --new labels_cvat --split test --video 2836001`
-  (add `--raw-px` for plain pixels). Both test videos are now corrected; the tables below are for 2836001 first,
+  (add `--raw-px` for plain pixels). 
+  
+  Both test videos are now corrected; the tables below are for 2836001 first,
   then 13722963, then both together.
 
   | | Result |
@@ -163,29 +162,34 @@ All of them are reported overall and per range:
   frame 100 and test 2836001 frame 30 look complete. The model will be tested on a denser, longer-range scene than
   anything it trains on (watch recall on 200-400 m).
 
-  **WARNING - train video 8968356 has badly INCOMPLETE labels** (found 2026-12-03 while debugging a validation AP50 of
+  **WARNING - train video 8968356 has badly INCOMPLETE labels** (found while debugging a validation AP50 of
   ~0.03 on it). Frame 60 has 12 GT boxes, but the central motorway alone holds dozens of cars; in a 3x zoom of the
   motorway about 7 cars are clearly visible and only 1 has a box (`runs/diag/val_8968356_f60*.jpg`). The ensemble
   labeler missed these small (~10-15 px) dark cars and the correction did not add them, so a high "recall vs corrected
-  labels" only shows that both share the same blind spot. Consequences: (1) validation metrics on 8968356 are unreliable
-  (correct detections count as false positives); (2) any run that trains on 8968356 (the 0-200 m fold, the final model)
-  teaches the model that those cars are background. Other train videos (3405804, 8457857) not yet audited the same way.
-  Why the labeler missed them: on the motorway crop YOLOv8x finds **0 vehicles even at 3-4x enlargement and conf 0.05**;
-  RT-DETR-L finds ~17-21 boxes only at conf 0.06-0.19 (about 7 real cars, the rest false). So auto candidates cannot
-  complete this video. Prepared for manual completion: `data/cvat_package_candidates/train/8968356-.../` (every 4th frame = 29
-  frames; existing labels + 130 YOLOv8x candidates from `scripts/make_candidates.py`). The backbone comparison
-  (`scripts/run_backbone_comparison.sh`) was stopped at ~epoch 35 of the first run (80K model); restart it after the labels
-  are fixed. After importing the 29 completed frames, the other 87 frames of 8968356 must be EXCLUDED from training
-  (move their files out of `data/labels_cvat/train`), because their labels stay incomplete.
+  labels" only shows that both share the same blind spot. 
+  
+  Consequences: 
+  - (1) validation metrics on 8968356 are unreliable
+  (correct detections count as false positives); 
+  - (2) any run that trains on 8968356 (the 0-200 m fold, the final model)
+  teaches the model that those cars are background. 
+  
+  Other train videos (3405804, 8457857) not yet audited the same way.
+  Why the labeler missed them: on the motorway crop YOLOv8x finds **0 vehicles even at 3-4x enlargement and conf 0.05**; RT-DETR-L finds ~17-21 boxes only at conf 0.06-0.19 (about 7 real cars, the rest false). So auto candidates cannot complete this video. 
+  
+  Prepared for manual completion: `data/cvat_package_candidates/train/8968356-.../` (every 4th frame = 29 frames; existing labels + 130 YOLOv8x candidates from `scripts/make_candidates.py`).
 
-  **DONE 2026-12-03: 8968356 completed by hand on 29 frames** (every 4th, task 7: 1161 boxes, 40/frame). The old labels held
+  **8968356 completed by hand on 29 frames** (every 4th, task 7: 1161 boxes, 40/frame). The old labels held
   only 32% of them (missed 93% of boxes <14 px and 56% of 14-28 px). The old files are in `data/labels_cvat_incomplete/train`;
   `data/labels_cvat/train` now has 466 frames (8968356: 29 frames only).
-  **Audit of the other train videos (one frame each):** 8457857 frame 50 looks complete. **3405804 frame 70 is
+  
+  **Audit of the other train videos (one frame each):** 
+  - 8457857 frame 50 looks complete. 
+  - **3405804 frame 70 is
   incomplete**: a bus, several cars and many motorcycles in the dense top-right jam are unlabeled and some boxes cover
   clusters, so it is not a trustworthy validation video until corrected (or restricted to a corrected subset).
 - **These are pseudo-labels.** They are reviewed and corrected in **CVAT (run with Docker)**.
-  The **test labels must be corrected by hand**, otherwise the metrics only measure agreement with the labeler.
+  The **test labels corrected by hand**, otherwise the metrics only measure agreement with the labeler.
 
 ## 7. Model (decisions)
 - Candidates discussed: FastestDet and YOLO-FastestV2 (both ~0.25M params, but no stride-8 head).
@@ -194,12 +198,12 @@ All of them are reported overall and per range:
   Tiled inference (640 px, 25% overlap). Parameter breakdown: backbone 75,688, lateral convs 1,728, two dw-separable
   blocks 2,880, heads 165. Wider options measured (truncated at stride 16, neck 32): mobilenetv3_small_075 138K,
   mobilenetv3_small_100 197K; lcnet_* variants not checked for correct truncation. Choose by validation score.
-  Old checkpoints from before the cut (e.g. `runs/overfit`) no longer load.
 - **FastestDet is the baseline: I will fine-tune it (1 class, from its COCO weights where they fit) and compare it with the
   main model under identical conditions**: same frames and labels, same two validation runs (0-200 m / 200-400 m), same
   tiled inference, same metrics and distance report. Its single stride-16 head is weak on tiny cars at 352 px, so it gets
   tiles / larger input to make it a fair lower bound. Details of its repo (`dd-ge/FastestDet`) to be checked when we start.
   An optional zero-shot COCO evaluation may be added as an extra floor, but it is not the comparison.
+  
   **Experiment (queued 2026-12-03):** same split for all models - validate on 8968356 (29 trusted frames), train on 3405804,
   5382494, 8457857. CenterNet backbones (80K / 138K / 197K): `scripts/run_backbone_comparison.sh`; FastestDet (234K, COCO init):
   `scripts/run_fastestdet_val.sh` (starts after the CenterNet runs). Compare with
@@ -226,10 +230,7 @@ All of them are reported overall and per range:
   FastestDet (`detector/fastestdet.py`, re-implementation of dog-qiuqiu/FastestDet, BSD-3): **234,058 params**, 1 class
   (class branch dropped), stride-16 head, init from the COCO weights in `weights/fastestdet_coco.pth` (loads strictly), input
   and tile multiples of 32, BGR flip inside the model. Loss changes vs upstream are listed in the file docstring.
-  Overfit check (8 frames, 30 epochs, 30 iters, batch 8): AP50 0.90, loss 0.70 and still falling (not yet a converged result).
-  Added to the model interface: `decode`, `loss`, `loss_names`; `infer.decode` moved into `CenterNetLite.decode`.
-- Overfit sanity check (8 frames, 30 short epochs): AP50 rose to 0.82 but the loss did not go near zero (box size and
-  centre offset learned slowly). **To be repeated** with the new labels, longer or with a higher learning rate.
+
 - Known risks: heatmaps merge dense neighbours (check recall in traffic jams); very small cars on stride 4 (use inference upscaling).
 
 ## 8. Environment notes
@@ -242,7 +243,7 @@ All of them are reported overall and per range:
 
 ## 9. Status and next steps
 - Done: folders, frame extraction, ensemble labeling of all test + train frames (`data/labels_v3`), model/training/metrics/report
-  code, CVAT packages for test and train (`data/cvat_package/`, how-to in `docs/cvat.md`), **both test videos corrected** (`data/labels_cvat/test`).
+  code, CVAT packages for test and train (`data/cvat_package/`), **both test videos corrected** (`data/labels_cvat/test`).
   **All train and test labels are now manually corrected** (`data/labels_cvat/{train,test}`); `detector.train` and
   `detector.evaluate` read them by default (`--labels labels_cvat`). `data/labels/` holds stale v2 labels, ignore it.
 - Next: finish labeling -> import to CVAT and correct (test first) -> rerun overfit sanity -> the two validation
@@ -300,3 +301,125 @@ to the test run and do not retune there.** Re-run with `--fold 0_200` when the 0
   (F1 0.424), then cn050 (F1 0.318, 80K params). F1 is only one operating point: if detection rate matters more than
   false alarms, choose a lower threshold from the sweep (`runs/thr_200_400m.json` has every threshold).
 - False alarms/min stay in the thousands for every model: the 29 validation frames contain many vehicles too small to label reliably.
+
+## 11. Results: 0-200 m fold (validation video 8457857, 102 frames)
+Train: 3405804 + 5382494 + 8968356 (29 completed frames). Same protocol as section 10 (60 epochs, default thr 0.3, scale 1.0 and 1.5
+re-evaluation). Not threshold-tuned yet (`python scripts/tune_thresholds.py --fold 0_200 --out runs/thr_0_200m`). Saved: `runs/summary_0_200m.md`.
+
+| run | model | params | epochs done | best val AP50 (training) | **AP50 (best.pt)** | detection rate | precision | false alarms/min | tracks detected | TTFD median, s | AP50 by size: >=28 / 14-28 / <14 px |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| cn050_val_8457857 | centernet | 80,461 | 60 | 0.118 | **0.118** | 0.244 | 0.297 | 5287 | 0.68 | 0.17 | 0.041 / 0.269 / 0.033 |
+| cn050_val_8457857 (s1.5) | centernet | 80,461 | 60 | 0.118 | **0.105** | 0.192 | 0.223 | 6116 | 0.57 | 0.00 | 0.017 / 0.289 / 0.019 |
+| cn075_val_8457857 | centernet | 137,917 | 60 | 0.324 | **0.324** | 0.342 | 0.541 | 2647 | 0.66 | 0.00 | 0.217 / 0.538 / 0.002 |
+| cn075_val_8457857 (s1.5) | centernet | 137,917 | 60 | 0.324 | **0.282** | 0.315 | 0.532 | 2534 | 0.59 | 0.00 | 0.140 / 0.573 / 0.007 |
+| cn100_val_8457857 | centernet | 196,573 | 60 | 0.287 | **0.287** | 0.371 | 0.497 | 3424 | 0.74 | 0.00 | 0.246 / 0.430 / 0.012 |
+| cn100_val_8457857 (s1.5) | centernet | 196,573 | 60 | 0.287 | **0.222** | 0.245 | 0.488 | 2358 | 0.61 | 0.00 | 0.116 / 0.505 / 0.000 |
+| fd_val_8457857 | fastestdet | 234,058 | 60 | 0.602 | **0.602** | 0.682 | 0.427 | 8358 | 0.93 | 0.00 | 0.504 / 0.820 / 0.111 |
+| fd_val_8457857 (s1.5) | fastestdet | 234,058 | 60 | 0.602 | **0.583** | 0.704 | 0.319 | 13744 | 0.94 | 0.00 | 0.435 / 0.866 / 0.157 |
+| fds8_val_8457857 | fastestdet_s8 | 234,058 | 60 | 0.655 | **0.655** | 0.780 | 0.314 | 15625 | 0.96 | 0.00 | 0.531 / 0.870 / 0.024 |
+| fds8_val_8457857 (s1.5) | fastestdet_s8 | 234,058 | 60 | 0.655 | **0.576** | 0.750 | 0.234 | 22454 | 0.96 | 0.00 | 0.428 / 0.867 / 0.509 |
+
+- FastestDet is far ahead of the CenterNets on this fold (AP50 0.58-0.66 vs 0.11-0.32); stride 8 is best (0.655 at scale 1.0).
+- Scale 1.5 does not help here (vehicles are larger): every model is equal or worse at 1.5, the opposite of the 200-400 m fold.
+- CenterNets miss vehicles >= 28 px (AP50 0.04-0.25 vs 0.50-0.53 for FastestDet) - cause not investigated yet.
+- cn050 (80K) is clearly weakest; cn075/cn100 are close.
+
+## 12. Distance-bin tables, all runs (refreshed 2026-12-04)
+All 20 `report_train*.json` files are newer than the last change of `configs/camera.json` (15:51) and of `detector/distance.py` /
+`detector/report.py` (15:04); the nine older reports were re-run (`scripts/rerun_stale_reports.sh`, log `runs/rerun_stale.log`).
+Overall metrics and size bins did not depend on the distance code and are unchanged. Below: FOV 74 deg (assumed default), per distance
+bin, at thr 0.3; the reports also hold FOV 60 / 90 deg. Bins are distance estimates, so they are **not** the same as the folds' names:
+the 0-200 m video also contains 463 GT vehicles estimated at 200-400 m, and the 200-400 m video's vehicles fall mostly in 200-400 m
+and >400 m (no GT in 0-200 m). Empty bins omitted. Saved: `runs/distance_tables_summary.md`.
+
+| run | scale | FOV | bin | GT | AP50 | detection rate | precision | false alarms/min |
+|---|---|---|---|---|---|---|---|---|
+| cn050_val_8457857 | 1.0 | 74 | 0-200m | 2128 | 0.107 | 0.234 | 0.276 | 4592 |
+| cn050_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.184 | 0.294 | 0.408 | 695 |
+| cn050_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.092 | 0.174 | 0.198 | 5305 |
+| cn050_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.181 | 0.276 | 0.358 | 812 |
+| cn075_val_8457857 | 1.0 | 74 | 0-200m | 2128 | 0.313 | 0.350 | 0.510 | 2520 |
+| cn075_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.423 | 0.305 | 0.797 | 127 |
+| cn075_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.264 | 0.313 | 0.495 | 2404 |
+| cn075_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.434 | 0.324 | 0.802 | 131 |
+| cn100_val_8457857 | 1.0 | 74 | 0-200m | 2128 | 0.294 | 0.380 | 0.501 | 2845 |
+| cn100_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.261 | 0.328 | 0.481 | 579 |
+| cn100_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.208 | 0.239 | 0.463 | 2082 |
+| cn100_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.293 | 0.274 | 0.620 | 275 |
+| fd_val_8457857 | 1.0 | 74 | 0-200m | 2128 | 0.603 | 0.682 | 0.410 | 7366 |
+| fd_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.630 | 0.680 | 0.529 | 992 |
+| fd_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.577 | 0.706 | 0.304 | 12134 |
+| fd_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.633 | 0.695 | 0.414 | 1609 |
+| fds8_val_8457857 | 1.0 | 74 | 0-200m | 2128 | 0.655 | 0.780 | 0.299 | 13712 |
+| fds8_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.673 | 0.784 | 0.401 | 1913 |
+| fds8_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.566 | 0.746 | 0.223 | 19581 |
+| fds8_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.638 | 0.767 | 0.304 | 2873 |
+| cn050_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.121 | 0.077 | 0.524 | 732 |
+| cn050_val_8968356 | 1.0 | 74 | >400m | 322 | 0.033 | 0.050 | 0.219 | 708 |
+| cn050_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.198 | 0.164 | 0.568 | 1303 |
+| cn050_val_8968356 | 1.5 | 74 | >400m | 322 | 0.322 | 0.292 | 0.627 | 695 |
+| cn075_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.118 | 0.080 | 0.419 | 1154 |
+| cn075_val_8968356 | 1.0 | 74 | >400m | 322 | 0.007 | 0.009 | 0.054 | 658 |
+| cn075_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.274 | 0.225 | 0.663 | 1192 |
+| cn075_val_8968356 | 1.5 | 74 | >400m | 322 | 0.125 | 0.186 | 0.323 | 1564 |
+| cn100_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.084 | 0.082 | 0.356 | 1552 |
+| cn100_val_8968356 | 1.0 | 74 | >400m | 322 | 0.010 | 0.009 | 0.059 | 596 |
+| cn100_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.155 | 0.223 | 0.387 | 3674 |
+| cn100_val_8968356 | 1.5 | 74 | >400m | 322 | 0.165 | 0.255 | 0.414 | 1440 |
+| fd_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.111 | 0.168 | 0.338 | 3426 |
+| fd_val_8968356 | 1.0 | 74 | >400m | 322 | 0.012 | 0.034 | 0.103 | 1192 |
+| fd_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.496 | 0.574 | 0.506 | 5847 |
+| fd_val_8968356 | 1.5 | 74 | >400m | 322 | 0.238 | 0.363 | 0.324 | 3029 |
+| fds8_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.086 | 0.201 | 0.080 | 24083 |
+| fds8_val_8968356 | 1.0 | 74 | >400m | 322 | 0.002 | 0.028 | 0.012 | 9298 |
+| fds8_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.373 | 0.590 | 0.111 | 49097 |
+| fds8_val_8968356 | 1.5 | 74 | >400m | 322 | 0.172 | 0.413 | 0.060 | 25783 |
+
+### 11.1 Score-threshold tuning, 0-200 m fold (`scripts/tune_thresholds.py --fold 0_200`, `runs/thr_0_200m.md/.json`)
+Same method as 10.1 (best F1 over thresholds 0.05-0.8, predictions kept from score 0.05). Tuned on the same 102 frames it is reported
+on, so optimistic; use the thresholds unchanged on the test set. `configs/camera.json` was not changed (user decision).
+
+| model | scale | AP50 | thr (default 0.3): det rate / precision / F1 / FA per min | **best-F1 thr** | det rate | precision | F1 | false alarms/min | tracks detected | TTFD median, s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| cn050 | 1.0 | 0.117 | 0.244 / 0.297 / 0.268 / 5287 | **0.3** | 0.244 | 0.297 | 0.268 | 5287 | 0.68 | 0.17 |
+| cn050 | 1.5 | 0.105 | 0.192 / 0.223 / 0.207 / 6116 | **0.35** | 0.179 | 0.267 | 0.215 | 4507 | 0.54 | 0.17 |
+| cn075 | 1.0 | 0.318 | 0.342 / 0.541 / 0.419 / 2647 | **0.25** | 0.384 | 0.481 | 0.427 | 3794 | 0.69 | 0.00 |
+| cn075 | 1.5 | 0.280 | 0.315 / 0.532 / 0.396 / 2534 | **0.25** | 0.356 | 0.459 | 0.401 | 3836 | 0.64 | 0.00 |
+| cn100 | 1.0 | 0.286 | 0.371 / 0.497 / 0.425 / 3424 | **0.3** | 0.371 | 0.497 | 0.425 | 3424 | 0.74 | 0.00 |
+| cn100 | 1.5 | 0.221 | 0.245 / 0.488 / 0.327 / 2358 | **0.25** | 0.275 | 0.420 | 0.333 | 3469 | 0.65 | 0.00 |
+| fd | 1.0 | 0.602 | 0.682 / 0.427 / 0.525 / 8358 | **0.6** | 0.533 | 0.769 | 0.630 | 1468 | 0.80 | 0.00 |
+| fd | 1.5 | 0.583 | 0.704 / 0.319 / 0.439 / 13744 | **0.6** | 0.535 | 0.693 | 0.604 | 2171 | 0.80 | 0.00 |
+| fds8 | 1.0 | 0.655 | 0.780 / 0.314 / 0.447 / 15625 | **0.7** | 0.567 | 0.774 | 0.655 | 1514 | 0.80 | 0.00 |
+| fds8 | 1.5 | 0.576 | 0.750 / 0.234 / 0.357 / 22454 | **0.7** | 0.501 | 0.722 | 0.591 | 1765 | 0.77 | 0.00 |
+
+- Best thresholds: CenterNets 0.25-0.35 (close to the default 0.3), FastestDet 0.6, FastestDet stride 8 0.7 (inflated objectness scores,
+  as on the 200-400 m fold).
+- Tuned best: FastestDet stride 8 at scale 1.0 (F1 0.655, detection rate 0.57, precision 0.77, 1514 FA/min), then FastestDet
+  stride 16 at 1.0 (F1 0.630, 1468 FA/min). Best CenterNet: cn100/cn075 at 1.0 (F1 0.43).
+- Tuning cuts false alarms/min by 5-10x for FastestDet (e.g. 8358 -> 1468) at a lower detection rate (0.68 -> 0.53).
+- Across both folds the stride-16/stride-8 FastestDet thresholds differ (0.5-0.6 vs 0.7-0.8), so a single threshold per model for the
+  final run needs a decision: average of the two folds, or the one for the distance range that matters most.
+
+### 11.2 Decision: one threshold per model = average of the two folds' best-F1 thresholds
+(user decision). Best thresholds from 10.1 (200-400 m fold) and 11.1 (0-200 m fold); the threshold depends on the inference scale.
+Use unchanged on the test set; do not retune there. The last column is a check (threshold maximising the mean F1 over both folds).
+
+| model | scale | best thr 200-400 m | best thr 0-200 m | **average (use)** | check: max mean-F1 thr |
+|---|---|---|---|---|---|
+| cn050 | 1.0 | 0.15 | 0.30 | **0.225** | 0.20 |
+| cn050 | 1.5 | 0.25 | 0.35 | **0.30** | 0.25 |
+| cn075 | 1.0 | 0.15 | 0.25 | **0.20** | 0.20 |
+| cn075 | 1.5 | 0.25 | 0.25 | **0.25** | 0.25 |
+| cn100 | 1.0 | 0.20 | 0.30 | **0.25** | 0.25 |
+| cn100 | 1.5 | 0.30 | 0.25 | **0.275** | 0.30 |
+| fastestdet | 1.0 | 0.25 | 0.60 | **0.425** | 0.50 |
+| fastestdet | 1.5 | 0.50 | 0.60 | **0.55** | 0.60 |
+| fastestdet_s8 | 1.0 | 0.70 | 0.70 | **0.70** | 0.70 |
+| fastestdet_s8 | 1.5 | 0.80 | 0.70 | **0.75** | 0.70 |
+
+**Decision (user): final run at inference scale 1.0**, with the scale-1.0 thresholds above (cn050 0.225, cn075 0.20, cn100 0.25,
+fastestdet 0.425, fastestdet_s8 0.70). **Note: scale 1.5 is better at far distances** - on the 200-400 m fold (8968356; vehicles mostly
+200-400 m and beyond) AP50 rises for every model (e.g. fastestdet 0.080 -> 0.416, cn050 0.086 -> 0.232); on the 0-200 m fold scale 1.0 is
+equal or better. If long range matters most, report scale 1.5 (thresholds in the table) next to the scale-1.0 final result.
+`configs/experiment.yaml`: `scale` stays 1.0 and `thr` per model was set to these values (centernet = cn050; cn075/cn100 via `--thr`).
+Side effect: the validation printed during training now uses these thresholds, so its P/R differ from older logs (AP50 is unaffected).
