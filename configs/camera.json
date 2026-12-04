@@ -1,5 +1,41 @@
 {
-  "_note": "ASSUMPTIONS - the real FOV of each video is unknown. Replace the values (per video if known). fov_deg is measured along the LONGER image side, so it is valid for both landscape and portrait frames.",
-  "default": {"fov_deg": 74.0, "car_length_m": 4.5},
-  "videos": {}
+  "_note": "Camera / distance settings, read by detector/distance.py and detector/report.py. 'default' applies to every video, 'videos' overrides it per video id. view: auto | topdown | oblique (auto = decided from the labelled boxes: size-vs-image-row trend with R2 >= oblique_min_r2 and size ratio >= oblique_min_ratio; topdown/oblique force it). fov_deg: known FOV along the LONGER image side (kept in every report row; unset = default value, and the 60/90 deg sweep applies). time_window_s: top-down video whose height changes, distance follows the median box size within +-N s of each frame. distance_m: [[t_s, metres], ...] known distance over time (top-down only, ignores the FOV). distance_bins_m: edges of the distance bins. The _auto_detected keys are only comments (result on the corrected labels, 2026-12-04); the evaluation report prints the live decision for every video.",
+  "distance_bins_m": [200, 400],
+  "default": {
+    "fov_deg": 74.0,
+    "car_length_m": 4.5,
+    "view": "auto",
+    "oblique_min_r2": 0.25,
+    "oblique_min_ratio": 1.5,
+    "min_boxes": 30,
+    "min_size_px": 3.0
+  },
+  "videos": {
+    "3405804-hd_1920_1080_30fps": {
+      "view": "auto",
+      "_auto_detected": "topdown (R2 0.00, ratio 1.1)",
+      "time_window_s": 2.0
+    },
+    "8457857-hd_1920_1080_24fps": {
+      "view": "auto",
+      "_auto_detected": "topdown (R2 -0.01, ratio 1.1)",
+      "time_window_s": 2.0
+    },
+    "8968356-hd_1920_1080_30fps": {
+      "view": "auto",
+      "_auto_detected": "OBLIQUE (R2 0.46, ratio 1.8)"
+    },
+    "5382494-hd_1920_1080_24fps": {
+      "view": "auto",
+      "_auto_detected": "oblique (R2 0.92, ratio 4.8)"
+    },
+    "13722963_1080_1920_30fps": {
+      "view": "auto",
+      "_auto_detected": "OBLIQUE (R2 0.94, ratio 1.6)"
+    },
+    "2836001-hd_1920_1080_24fps": {
+      "view": "auto",
+      "_auto_detected": "oblique (R2 0.91, ratio 3.3)"
+    }
+  }
 }

@@ -9,6 +9,22 @@ Assumptions / limitations (also written into every report):
     (apparent size ~ width 1.8 m) is over-estimated in distance;
   * result is slant range from the camera (not ground distance), no lens distortion, no camera tilt model;
   * the FOV is a guess unless set per video in configs/camera.json.
+
+Settings in configs/camera.json: "default" applies to every video, "videos": {"<video id>": {...}} overrides it per
+video. Top level "distance_bins_m": [200, 400] sets the distance bin edges. All optional:
+  fov_deg         known FOV (deg, along the longer side). Used in every row of the report, the 60/90 deg
+                  sensitivity sweep only applies to videos without it.
+  car_length_m    reference vehicle length.
+  time_window_s   top-down videos whose height changes: distance follows the median box size of the labelled
+                  vehicles within +-time_window_s seconds of each frame (0 / absent = one constant distance).
+  view            "auto" (default), "topdown" or "oblique": which distance model the video uses. auto = decided from
+                  the labelled boxes (size-vs-image-row trend, see the oblique_* settings); the other two force it.
+  oblique_min_r2, oblique_min_ratio, min_boxes, min_size_px
+                  auto-detection thresholds (R2 of the size-vs-row fit, size ratio between the 90th and 10th
+                  percentile row, labelled boxes needed to fit at all) and the floor of the fitted size in px.
+                  Usually set once under "default".
+  distance_m      top-down videos with a known height: [[t_s, metres], ...], linear interpolation over the video
+                  time (frame number / fps). Independent of the FOV, takes priority over time_window_s.
 """
 import json
 import math
@@ -18,19 +34,40 @@ from pathlib import Path
 import numpy as np
 
 CFG = Path(__file__).resolve().parent.parent / "configs" / "camera.json"
-DIST_BINS = [("0-200m", 0.0, 200.0), ("200-400m", 200.0, 400.0), (">400m", 400.0, math.inf)]
+DEFAULT_EDGES = (200.0, 400.0)
 
 
 @dataclass(frozen=True)
 class Camera:
     fov_deg: float = 74.0
     car_length_m: float = 4.5
+    fov_known: bool = False          # True when fov_deg was set for this video in camera.json
+    time_window_s: float = 0.0       # >0: per-frame distance from a sliding window (top-down videos)
+    distance_m: tuple = ()           # ((t_s, metres), ...) known distance over time (top-down videos)
+    view: str = "auto"               # auto | topdown | oblique
+    oblique_min_r2: float = 0.25
+    oblique_min_ratio: float = 1.5
+    min_boxes: int = 30
+    min_size_px: float = 3.0
+
+
+def dist_bins():
+    """[(label, lo, hi), ...] from "distance_bins_m" in camera.json (default 200, 400 m)."""
+    cfg = json.loads(CFG.read_text()) if CFG.exists() else {}
+    e = [0.0] + sorted(float(x) for x in cfg.get("distance_bins_m", DEFAULT_EDGES)) + [math.inf]
+    return [((f"{e[i]:g}-{e[i + 1]:g}m" if e[i + 1] != math.inf else f">{e[i]:g}m"), e[i], e[i + 1])
+            for i in range(len(e) - 1)]
 
 
 def load_camera(vid: str) -> Camera:
     cfg = json.loads(CFG.read_text()) if CFG.exists() else {}
-    d = {**cfg.get("default", {}), **cfg.get("videos", {}).get(vid, {})}
-    return Camera(float(d.get("fov_deg", 74.0)), float(d.get("car_length_m", 4.5)))
+    own = cfg.get("videos", {}).get(vid, {})
+    d = {**cfg.get("default", {}), **own}
+    kf = tuple(sorted((float(t), float(m)) for t, m in d.get("distance_m", [])))
+    return Camera(float(d.get("fov_deg", 74.0)), float(d.get("car_length_m", 4.5)), "fov_deg" in own,
+                  float(d.get("time_window_s", 0.0)), kf, str(d.get("view", "auto")),
+                  float(d.get("oblique_min_r2", 0.25)), float(d.get("oblique_min_ratio", 1.5)),
+                  int(d.get("min_boxes", 30)), float(d.get("min_size_px", 3.0)))
 
 
 def focal_px(cam: Camera, w: int, h: int) -> float:

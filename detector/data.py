@@ -20,6 +20,11 @@ def video_id(stem: str) -> str:
     return stem.rsplit("_", 1)[0]
 
 
+def frame_index(path) -> int:
+    """Frame number inside its video, from the file name <video id>_<frame>.jpg."""
+    return int(Path(path).stem.rsplit("_", 1)[1])
+
+
 def load_split(split: str, labels: str = "labels"):
     """All images of data/images/<split> that have a label file in data/<labels>/<split>. Boxes in pixels (xyxy)."""
     samples = []

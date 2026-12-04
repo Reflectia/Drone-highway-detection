@@ -17,7 +17,8 @@ from collections import defaultdict
 import cv2
 import numpy as np
 
-from .distance import DIST_BINS, Camera, focal_px, load_camera
+from .distance import Camera, dist_bins, focal_px, load_camera
+from .data import frame_index
 from .infer import predict
 from .metrics import iou_matrix
 
@@ -27,7 +28,6 @@ REF_LONG_SIDE = 1920
 SIZE_BINS = [("size >=28px", 28.0, math.inf, "~0-200 m"),
              ("size 14-28px", 14.0, 28.0, "~200-400 m"),
              ("size <14px", 0.0, 14.0, "~>400 m")]
-MIN_SIZE_FIT = 3.0  # px, floor for the fitted size (avoids blow-up near the horizon)
 
 
 def collect_predictions(model, samples, device="cuda", **pred_kw):
@@ -87,9 +87,10 @@ def match(samples, preds, iou_thr=0.5):
     for fi, (s, (pb, ps)) in enumerate(zip(samples, preds)):
         w, h = s["size"]
         g = s["boxes"]
+        fidx = frame_index(s["path"])  # frame number inside its video (file name), not the position in `samples`
         base = len(G)
         for j in range(len(g)):
-            G.append(rec(g[j], s["vid"], w, h, frame=fi, hit=-1.0))
+            G.append(rec(g[j], s["vid"], w, h, frame=fi, fidx=fidx, hit=-1.0))
         frame_ids[s["vid"]].append(list(range(base, base + len(g))))
         ious = iou_matrix(pb, g) if len(pb) and len(g) else np.zeros((len(pb), len(g)))
         taken = np.zeros(len(g), bool)
@@ -102,7 +103,7 @@ def match(samples, preds, iou_thr=0.5):
                     taken[j] = True
                     gid = base + j
                     G[gid]["hit"] = float(ps[i])
-            P.append(rec(pb[i], s["vid"], w, h, score=float(ps[i]), gt=gid))
+            P.append(rec(pb[i], s["vid"], w, h, score=float(ps[i]), gt=gid, fidx=fidx))
     centers = {i: g["c"] for i, g in enumerate(G)}
     sizes = {i: g["size"] for i, g in enumerate(G)}
     tracks = []
@@ -111,13 +112,34 @@ def match(samples, preds, iou_thr=0.5):
     return G, P, tracks
 
 
-def fit_geometry(G):
+def size_series(rows, half_frames):
+    """Median labelled box size per frame number, over a window of +-half_frames frames (top-down, height changes)."""
+    by_f = defaultdict(list)
+    for g in rows:
+        by_f[g["fidx"]].append(g["size"])
+    fr = sorted(by_f)
+    out = {}
+    for f in range(fr[0], fr[-1] + 1):
+        near = [s for k in fr if abs(k - f) <= half_frames for s in by_f[k]]
+        if near:
+            out[f] = float(np.median(near))
+    return out
+
+
+def fit_geometry(G, fps=6.0):
     """C/D: per video, robust linear fit  size = a*y + b  (ground-plane: apparent size ~ distance from horizon).
-    'oblique' if the trend is strong enough to give distances, else 'topdown' (distance N/A)."""
+    'oblique' if the trend is strong enough to give distances, else 'topdown' (distance N/A).
+    'keyframed': distance_m given in camera.json (known height over time), no fit."""
     geo = {}
     for vid in sorted({g["vid"] for g in G}):
         rows = [g for g in G if g["vid"] == vid]
-        if len(rows) < 30:
+        cam = load_camera(vid)
+        if cam.distance_m:
+            geo[vid] = dict(kind="keyframed", n=len(rows))
+            continue
+        if cam.view not in ("auto", "topdown", "oblique"):
+            raise ValueError(f"camera.json: view of {vid} must be auto / topdown / oblique, got {cam.view!r}")
+        if len(rows) < cam.min_boxes:
             geo[vid] = dict(kind="unknown", n=len(rows))
             continue
         y, s = np.array([g["yc"] for g in rows]), np.array([g["size"] for g in rows])
@@ -130,22 +152,31 @@ def fit_geometry(G):
         r2 = 1 - (res[keep] ** 2).sum() / max(((s[keep] - s[keep].mean()) ** 2).sum(), 1e-9)
         lo, hi = sorted([a * np.percentile(y, 10) + b, a * np.percentile(y, 90) + b])
         ratio = hi / lo if lo > 1e-3 else math.inf
-        oblique = r2 >= 0.25 and ratio >= 1.5 and lo > 0
-        geo[vid] = dict(kind="oblique" if oblique else "topdown", a=float(a), b=float(b), r2=float(r2),
+        auto = "oblique" if (r2 >= cam.oblique_min_r2 and ratio >= cam.oblique_min_ratio and lo > 0) else "topdown"
+        kind = auto if cam.view == "auto" else cam.view
+        geo[vid] = dict(kind=kind, view=cam.view, auto_kind=auto, a=float(a), b=float(b), r2=float(r2),
                         ratio=float(min(ratio, 99)), median_size=float(np.median(s)), n=len(rows))
+        win = cam.time_window_s
+        if kind == "topdown" and win > 0:  # height changes over time: one size per frame instead of one per video
+            geo[vid]["series"] = size_series(rows, max(1, round(win * fps)))
     return geo
 
 
 def distance_of(r, geo, fov):
-    """C: distance from the fitted (class-agnostic) size at the box's image row. NaN for top-down videos."""
+    """C: distance from the fitted (class-agnostic) size at the box's image row. NaN if it cannot be estimated.
+    fov = FOV of the sweep row; a video with its own fov_deg in camera.json keeps that value in every row."""
     gm = geo[r["vid"]]
     if gm["kind"] == "unknown":
         return math.nan
     cam = load_camera(r["vid"])
-    f = focal_px(Camera(fov, cam.car_length_m), r["w"], r["h"])
-    if gm["kind"] == "topdown":  # D: all objects ~ same range = camera height, from the video's median box
-        return f * cam.car_length_m / max(gm["median_size"], MIN_SIZE_FIT)
-    return f * cam.car_length_m / max(gm["a"] * r["yc"] + gm["b"], MIN_SIZE_FIT)
+    if gm["kind"] == "keyframed":  # known height over time, independent of the FOV
+        ts, ds = zip(*cam.distance_m)
+        return float(np.interp(r["t"], ts, ds))
+    f = focal_px(Camera(cam.fov_deg if cam.fov_known else fov, cam.car_length_m), r["w"], r["h"])
+    if gm["kind"] == "topdown":  # D: all objects ~ same range = camera height, from the (per-frame) median box
+        size = gm.get("series", {}).get(r["fidx"], gm["median_size"])
+        return f * cam.car_length_m / max(size, cam.min_size_px)
+    return f * cam.car_length_m / max(gm["a"] * r["yc"] + gm["b"], cam.min_size_px)
 
 
 def metrics_for(G, P, tracks, gin, pin, n_frames, thr, fps):
@@ -173,7 +204,9 @@ def metrics_for(G, P, tracks, gin, pin, n_frames, thr, fps):
 
 def analyze(samples, preds, thr=0.3, fps=6.0, iou_thr=0.5):
     G, P, tracks = match(samples, preds, iou_thr)
-    geo = fit_geometry(G)
+    geo = fit_geometry(G, fps)
+    for r in G + P:
+        r["t"] = r["fidx"] / fps  # seconds of video time
     n = len(samples)
     res = {"overall": metrics_for(G, P, tracks, lambda g: True, lambda p: True, n, thr, fps), "size": {}, "distance": {},
            "geometry": geo}
@@ -186,7 +219,7 @@ def analyze(samples, preds, thr=0.3, fps=6.0, iou_thr=0.5):
         for r in G + P:
             r["d"] = distance_of(r, geo, fov)
         res["distance"][key] = {}
-        for name, lo, hi in DIST_BINS:
+        for name, lo, hi in dist_bins():
             inb = lambda r, lo=lo, hi=hi: lo <= r["d"] < hi  # NaN (top-down) is never in a bin
             res["distance"][key][name] = metrics_for(G, P, tracks, inb, inb, n, thr, fps)
     return res
@@ -217,25 +250,39 @@ def to_markdown(res, samples, thr, fps, scale):
     for s in {s["vid"]: s for s in samples}.values():
         gm, (w, h) = res["geometry"][s["vid"]], s["size"]
         cam = load_camera(s["vid"])
-        if gm["kind"] == "oblique":
+        view_txt = (f"view auto-detected" if gm.get("view", "auto") == "auto" else
+                    f"view FORCED to '{gm['view']}' in camera.json (auto-detection says '{gm['auto_kind']}')")
+        fov_txt = f"FOV {cam.fov_deg:g} deg " + ("(set in camera.json)" if cam.fov_known else "(assumed)")
+        if gm["kind"] == "keyframed":
+            ds = [m for _, m in cam.distance_m]
+            L.append(f"- `{s['vid']}` ({w}x{h}): KNOWN distance over time from camera.json ({len(ds)} keyframes, "
+                     f"{min(ds):.0f}-{max(ds):.0f} m, linear between them); independent of the FOV.")
+        elif gm["kind"] == "topdown" and gm.get("series"):
+            alts = [focal_px(Camera(cam.fov_deg, cam.car_length_m), w, h) * cam.car_length_m / max(v, 1)
+                    for v in gm["series"].values()]
+            L.append(f"- `{s['vid']}` ({w}x{h}): TOP-DOWN with changing height (R2={gm['r2']:.2f}) -> distance follows the median "
+                     f"box size within +-{cam.time_window_s:g} s of each frame: {min(alts):.0f}-{max(alts):.0f} m over the video "
+                     f"(median {np.median(alts):.0f} m), {fov_txt}; {view_txt}. Frames in different bins are counted in different bins.")
+        elif gm["kind"] == "oblique":
             L.append(f"- `{s['vid']}` ({w}x{h}): OBLIQUE - box size grows with image row (R2={gm['r2']:.2f}, size ratio "
-                     f"row90/row10 = {gm['ratio']:.1f}); distances come from the fitted size at the box's row, FOV {cam.fov_deg:g} deg assumed.")
+                     f"row90/row10 = {gm['ratio']:.1f}); distances come from the fitted size at the box's row, {fov_txt}; {view_txt}.")
         elif gm["kind"] == "topdown":
             alt = focal_px(cam, w, h) * cam.car_length_m / max(gm["median_size"], 1)
             L.append(f"- `{s['vid']}` ({w}x{h}): TOP-DOWN / no size-vs-row trend (R2={gm['r2']:.2f}, ratio {gm['ratio']:.1f}) -> "
                      f"every object gets ONE distance = camera height ~{alt:.0f} m (median box {gm['median_size']:.0f} px, "
-                     "assumed FOV), so the whole video falls into a single distance bin.")
+                     f"{fov_txt}; {view_txt}), so the whole video falls into a single distance bin.")
         else:
             L.append(f"- `{s['vid']}`: too few labelled objects ({gm['n']}) to fit geometry -> distance N/A.")
     L += ["", "## Assumptions", "",
-          f"- FOV is NOT known; default {cam0.fov_deg:g} deg along the longer image side (`configs/camera.json`). The FOV table above "
-          "shows how the distance bins change at 60 and 90 deg. Distance is proportional to the focal length.",
+          f"- FOV is NOT known unless set per video; default {cam0.fov_deg:g} deg along the longer image side (`configs/camera.json`). "
+          "The FOV table above shows how the distance bins change at 60 and 90 deg; a video with its own `fov_deg` keeps it in every "
+          "row. Distance is proportional to the focal length.",
           f"- Reference vehicle length {cam0.car_length_m} m. The size model is fitted to the median labelled vehicle, so it is "
           "class-agnostic: trucks/buses/motorcycles do not shift their own distance.",
           "- Oblique videos: distance = f * L_ref / fitted_size(row). Top-down videos (no size-vs-row trend): one constant distance "
           "f * L_ref / median_size (the camera height; off-nadir slant is ignored). Needs a roughly flat scene; pinhole, no distortion. "
           "Both use the GT boxes of the video itself (calibration at evaluation time), so a video with few or wrong labels gets a wrong distance.",
-          f"- Fitted size is floored at {MIN_SIZE_FIT:g} px; objects near the horizon are very uncertain.",
+          f"- Fitted size is floored at {cam0.min_size_px:g} px; objects near the horizon are very uncertain.",
           "- A GT belongs to the bin of its own size/distance; a TP to its GT's bin; a FP to the bin of its own box.",
           "- Size bins: 28 px and 14 px are the 200 m / 400 m sizes of a 4.5 m car at 74 deg on a 1920 px long side; the "
           "metre labels next to them are nominal.",

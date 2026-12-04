@@ -38,8 +38,25 @@ All of them are reported overall and per range:
   - **C** oblique videos: distance = f * L / fitted_size(image row), a robust linear fit of box size vs row per video (class-agnostic)
   - **D** top-down videos (no size-vs-row trend): one distance per video = camera height from the median box size
 - The fit uses the GT boxes of the video itself, so wrong or missing labels give wrong distances.
-- Videos: 3405804 (top-down, ~86 m), 8457857 (top-down, ~116 m), 8968356 (top-down, ~326 m), 5382494 (oblique, tiny far cars),
-  test 13722963 (top-down, portrait 1080x1920, close), test 2836001 (oblique highway, long range; added to cover 200-400 m).
+- **Per-video settings** in `configs/camera.json` (`videos: {<video id>: {...}}`): `fov_deg` (known FOV, kept in every row of
+  the report; the 60/90 deg sweep only changes videos without it), `car_length_m`, and for top-down videos whose height changes:
+  `time_window_s` (distance follows the median box size within +-N s of each frame) or `distance_m` (`[[t_s, metres], ...]`,
+  known height over time, FOV-independent). Time = frame number in the file name / fps. **Set 2026-12-04:** `time_window_s: 2`
+  for 3405804 and 8457857. On the corrected labels at 74 deg the distance then runs 59-119 m (3405804) and 47-210 m (8457857,
+  so its last frames fall into the 200-400 m row), against one constant 87 m / 143 m before. Results produced before this
+  change (sections 10 and 10.1) used one constant distance per top-down video.
+- **View (top-down / oblique) is a setting too (2026-12-04):** `view: auto | topdown | oblique` per video in `configs/camera.json`
+  (auto = decided from the labelled boxes with `oblique_min_r2` 0.25, `oblique_min_ratio` 1.5, `min_boxes` 30, `min_size_px` 3;
+  the other two force it), and `distance_bins_m` (200, 400). **All six videos are set to `auto`; the list below is what the script
+  decides on the corrected labels** (the report prints the live decision, "auto-detected" or "FORCED", for every video).
+  This replaces the earlier hand-written classification: 8968356 and test 13722963 were assumed top-down, the script finds them oblique.
+- Videos, view as decided by the script (R2 of size vs image row / size ratio 90th-10th percentile row):
+  - 3405804: **top-down** (R2 0.00, ratio 1.1); one distance ~87 m, or 59-119 m with `time_window_s`
+  - 8457857: **top-down** (R2 -0.01, ratio 1.1); ~143 m, or 47-210 m with `time_window_s`
+  - 8968356: **oblique** (R2 0.46, ratio 1.8); weak trend, distance per image row (assumed top-down ~326 m before the labels were completed)
+  - 5382494: **oblique** (R2 0.92, ratio 4.8), tiny far cars
+  - test 13722963: **oblique** (R2 0.94, ratio 1.6), portrait 1080x1920, close range
+  - test 2836001: **oblique** (R2 0.91, ratio 3.3), highway, long range; added to cover 200-400 m
   The distances in this list are at the assumed FOV.
 
 ## 5. Data and splits
@@ -47,12 +64,12 @@ All of them are reported overall and per range:
   `data/labels/{train,test}` (YOLO txt, class 0); `runs/` (outputs); `weights/` (YOLOv8x, RT-DETR-L).
 - **Train = 4 videos, test = 2 videos.** Splits are always **by video, never by frame** (frames 1/6 s apart are near duplicates).
 - Validation during development: **2 runs (decision), each trains on 3 videos and validates on the 4th**:
-  - run 1: validate on **8457857** (top-down, ~116 m, the 0-200 m range): `--val 8457857-hd_1920_1080_24fps`
+  - run 1: validate on **8457857** (top-down, the 0-200 m range at first, see above): `--val 8457857-hd_1920_1080_24fps`
     (**changed 2026-12-03** from 3405804, whose labels are incomplete; labels of 8457857 look complete)
   - **Decision: 3405804 stays in TRAINING with its current (incomplete) labels.** Known risk: its unlabeled bus, cars and
     motorcycles act as negatives. If results look odd on dense scenes, correct a subset of it or leave it out.
-  - run 2: validate on **8968356** (top-down, ~326 m, the 200-400 m range): `--val 8968356-hd_1920_1080_30fps`
-  - the oblique video 5382494 stays in the training set in both runs (it is the only oblique train video).
+  - run 2: validate on **8968356** (oblique by the script, the 200-400 m range): `--val 8968356-hd_1920_1080_30fps`
+  - the oblique video 5382494 stays in the training set in both runs (the other oblique train video, 8968356, is the validation video in run 2).
   - Caveat: 8968356 is ~326 m only at the assumed 74 deg FOV (~426 m at 60 deg, ~246 m at 90 deg), so its bin depends on the FOV.
   - These runs are for choosing settings (threshold, epochs); their scores are lower than the final model's.
   The other two LOVO folds (8457857, 5382494 held out) are optional.
@@ -96,7 +113,7 @@ All of them are reported overall and per range:
   large boxes they draw are false (e.g. merged neighbours). Training on uncorrected labels would teach the model that
   tiny vehicles are background. Correct at least the oblique train video 5382494 (or use an ignore mask for tiny areas).
 
-  **Test video 13722963** (top-down, portrait 1080x1920, 184 frames; raw px = normalised px here):
+  **Test video 13722963** (oblique by the script, portrait 1080x1920, 184 frames; raw px = normalised px here):
 
   | | Result |
   |---|---|
@@ -132,7 +149,7 @@ All of them are reported overall and per range:
   | 5382494 (oblique) | 0.80 | 0.99 | 1226 / 1510 | 254 of 668 (38%) |
   | 3405804 (top-down) | 0.93 | 0.98 | 3478 / 3665 | 260 of 3549 (7%) |
   | 8457857 (top-down) | 0.96 | 1.00 | 2591 / 2705 | 116 of 1797 (6%) |
-  | 8968356 (top-down) | 0.97 | 1.00 | 1480 / 1521 | 41 of 260 (16%) |
+  | 8968356 (oblique) | 0.97 | 1.00 | 1480 / 1521 | 41 of 260 (16%) |
   | **all train** | **0.92** | **0.99** | **8775 / 9401** | 671 of 6274 (11%) |
 
   | Box size (at 1920 px), all train | Corrected boxes | Missed by the labeler | False boxes |
