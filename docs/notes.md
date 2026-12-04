@@ -246,8 +246,17 @@ All of them are reported overall and per range:
   code, CVAT packages for test and train (`data/cvat_package/`), **both test videos corrected** (`data/labels_cvat/test`).
   **All train and test labels are now manually corrected** (`data/labels_cvat/{train,test}`); `detector.train` and
   `detector.evaluate` read them by default (`--labels labels_cvat`). `data/labels/` holds stale v2 labels, ignore it.
-- Next: finish labeling -> import to CVAT and correct (test first) -> rerun overfit sanity -> the two validation
-  runs (0-200 m and 200-400 m) -> FastestDet baseline -> final training -> one test run -> write up results with all assumptions above.
+- Done (validation stage): both validation folds (0-200 m: 8457857, 200-400 m: 8968356) for CenterNet cn050 / cn075 / cn100,
+  FastestDet and the stride-8 FastestDet (section 10, 11); threshold tuning per fold (10.1, 11.1); **thresholds fixed as the
+  average of the two folds** (11.2, written into `configs/experiment.yaml`); distance-bin tables of all runs refreshed with the
+  latest camera/distance code (section 12, `scripts/rerun_stale_reports.sh`).
+- In progress (started 2026-12-04 17:49): **final FastestDet** (`scripts/run_final_fastestdet.sh`): trains on all train videos
+  with no validation (60 epochs, `runs/fastestdet_final/`, log `runs/fastestdet_final.log`; was at epoch 19 at 17:57), then runs
+  ONE test evaluation (thr 0.425, scale 1.0, `runs/fastestdet_final_test.log`). Do not start another GPU job meanwhile.
+- Next:
+  1. Read the test result of the final FastestDet and add it as a new results section (with distance-bin table). Do not retune on test.
+  2. If long range matters most, also report scale 1.5 with the thresholds from 11.2 next to the scale-1.0 result.
+  3. Write up the results with all assumptions above (FOV 74 deg, camera/distance settings per video, incomplete-label caveats).
 
 ## 10. Results: 200-400 m fold (validation video 8968356, 29 completed frames)
 Train: 3405804 + 5382494 + 8457857 (3405804 has incomplete labels, kept by decision). 60 epochs, best.pt chosen by val AP50
@@ -324,7 +333,75 @@ re-evaluation). Not threshold-tuned yet (`python scripts/tune_thresholds.py --fo
 - CenterNets miss vehicles >= 28 px (AP50 0.04-0.25 vs 0.50-0.53 for FastestDet) - cause not investigated yet.
 - cn050 (80K) is clearly weakest; cn075/cn100 are close.
 
-## 12. Distance-bin tables, all runs (refreshed 2026-12-04)
+### 11.1 Score-threshold tuning, 0-200 m fold (`scripts/tune_thresholds.py --fold 0_200`, `runs/thr_0_200m.md/.json`)
+Same method as 10.1 (best F1 over thresholds 0.05-0.8, predictions kept from score 0.05). Tuned on the same 102 frames it is reported
+on, so optimistic; use the thresholds unchanged on the test set. `configs/camera.json` was not changed (user decision).
+
+| model | scale | AP50 | thr (default 0.3): det rate / precision / F1 / FA per min | **best-F1 thr** | det rate | precision | F1 | false alarms/min | tracks detected | TTFD median, s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| cn050 | 1.0 | 0.117 | 0.244 / 0.297 / 0.268 / 5287 | **0.3** | 0.244 | 0.297 | 0.268 | 5287 | 0.68 | 0.17 |
+| cn050 | 1.5 | 0.105 | 0.192 / 0.223 / 0.207 / 6116 | **0.35** | 0.179 | 0.267 | 0.215 | 4507 | 0.54 | 0.17 |
+| cn075 | 1.0 | 0.318 | 0.342 / 0.541 / 0.419 / 2647 | **0.25** | 0.384 | 0.481 | 0.427 | 3794 | 0.69 | 0.00 |
+| cn075 | 1.5 | 0.280 | 0.315 / 0.532 / 0.396 / 2534 | **0.25** | 0.356 | 0.459 | 0.401 | 3836 | 0.64 | 0.00 |
+| cn100 | 1.0 | 0.286 | 0.371 / 0.497 / 0.425 / 3424 | **0.3** | 0.371 | 0.497 | 0.425 | 3424 | 0.74 | 0.00 |
+| cn100 | 1.5 | 0.221 | 0.245 / 0.488 / 0.327 / 2358 | **0.25** | 0.275 | 0.420 | 0.333 | 3469 | 0.65 | 0.00 |
+| fd | 1.0 | 0.602 | 0.682 / 0.427 / 0.525 / 8358 | **0.6** | 0.533 | 0.769 | 0.630 | 1468 | 0.80 | 0.00 |
+| fd | 1.5 | 0.583 | 0.704 / 0.319 / 0.439 / 13744 | **0.6** | 0.535 | 0.693 | 0.604 | 2171 | 0.80 | 0.00 |
+| fds8 | 1.0 | 0.655 | 0.780 / 0.314 / 0.447 / 15625 | **0.7** | 0.567 | 0.774 | 0.655 | 1514 | 0.80 | 0.00 |
+| fds8 | 1.5 | 0.576 | 0.750 / 0.234 / 0.357 / 22454 | **0.7** | 0.501 | 0.722 | 0.591 | 1765 | 0.77 | 0.00 |
+
+- Best thresholds: CenterNets 0.25-0.35 (close to the default 0.3), FastestDet 0.6, FastestDet stride 8 0.7 (inflated objectness scores,
+  as on the 200-400 m fold).
+- Tuned best: FastestDet stride 8 at scale 1.0 (F1 0.655, detection rate 0.57, precision 0.77, 1514 FA/min), then FastestDet
+  stride 16 at 1.0 (F1 0.630, 1468 FA/min). Best CenterNet: cn100/cn075 at 1.0 (F1 0.43).
+- Tuning cuts false alarms/min by 5-10x for FastestDet (e.g. 8358 -> 1468) at a lower detection rate (0.68 -> 0.53).
+- Across both folds the stride-16/stride-8 FastestDet thresholds differ (0.5-0.6 vs 0.7-0.8), so a single threshold per model for the
+  final run needs a decision: average of the two folds, or the one for the distance range that matters most.
+
+### 11.2 Decision: one threshold per model = average of the two folds' best-F1 thresholds
+(user decision). Best thresholds from 10.1 (200-400 m fold) and 11.1 (0-200 m fold); the threshold depends on the inference scale.
+Use unchanged on the test set; do not retune there. The last column is a check (threshold maximising the mean F1 over both folds).
+
+| model | scale | best thr 200-400 m | best thr 0-200 m | **average (use)** | check: max mean-F1 thr |
+|---|---|---|---|---|---|
+| cn050 | 1.0 | 0.15 | 0.30 | **0.225** | 0.20 |
+| cn050 | 1.5 | 0.25 | 0.35 | **0.30** | 0.25 |
+| cn075 | 1.0 | 0.15 | 0.25 | **0.20** | 0.20 |
+| cn075 | 1.5 | 0.25 | 0.25 | **0.25** | 0.25 |
+| cn100 | 1.0 | 0.20 | 0.30 | **0.25** | 0.25 |
+| cn100 | 1.5 | 0.30 | 0.25 | **0.275** | 0.30 |
+| fastestdet | 1.0 | 0.25 | 0.60 | **0.425** | 0.50 |
+| fastestdet | 1.5 | 0.50 | 0.60 | **0.55** | 0.60 |
+| fastestdet_s8 | 1.0 | 0.70 | 0.70 | **0.70** | 0.70 |
+| fastestdet_s8 | 1.5 | 0.80 | 0.70 | **0.75** | 0.70 |
+
+**Decision (user): final run at inference scale 1.0**, with the scale-1.0 thresholds above (cn050 0.225, cn075 0.20, cn100 0.25,
+fastestdet 0.425, fastestdet_s8 0.70). **Note: scale 1.5 is better at far distances** - on the 200-400 m fold (8968356; vehicles mostly
+200-400 m and beyond) AP50 rises for every model (e.g. fastestdet 0.080 -> 0.416, cn050 0.086 -> 0.232); on the 0-200 m fold scale 1.0 is
+equal or better. If long range matters most, report scale 1.5 (thresholds in the table) next to the scale-1.0 final result.
+`configs/experiment.yaml`: `scale` stays 1.0 and `thr` per model was set to these values (centernet = cn050; cn075/cn100 via `--thr`).
+Side effect: the validation printed during training now uses these thresholds, so its P/R differ from older logs (AP50 is unaffected).
+
+### 11.3 Decision: final model = FastestDet (stride 16, 234,058 params)
+(user decision) The final model is **FastestDet**, chosen by AP50 on the two validation folds (AP50 is threshold-free, so the
+choice does not depend on the tuned thresholds). Numbers from sections 10 and 11:
+
+| model | AP50 0-200 m, scale 1.0 | AP50 0-200 m, scale 1.5 | AP50 200-400 m, scale 1.0 | AP50 200-400 m, scale 1.5 |
+|---|---|---|---|---|
+| best CenterNet (cn050 / cn075 / cn100) | 0.324 (cn075) | 0.282 (cn075) | 0.086 (cn050) | 0.232 (cn050) |
+| **fastestdet (stride 16)** | **0.602** | 0.583 | **0.080** | **0.416** |
+| fastestdet_s8 | 0.655 | 0.576 | 0.058 | 0.318 |
+
+- FastestDet is far ahead of every CenterNet on the 0-200 m fold (0.58-0.60 vs <= 0.32) and clearly ahead at scale 1.5 on the
+  200-400 m fold (0.416 vs 0.232). At scale 1.0 on 200-400 m all models are poor (AP50 <= 0.086) and the CenterNets are about equal.
+- The stride-8 variant has the best single number (0.655, 0-200 m, scale 1.0) but is worse on 200-400 m (0.058 / 0.318 vs 0.080 / 0.416)
+  and needs a very high threshold (0.70) because its objectness scores are inflated; it is a modified architecture. Not chosen.
+- Parameters: 234K, below the 500K limit. Final training: `scripts/run_final_fastestdet.sh` (all train videos, 60 epochs, no validation),
+  one test run at thr 0.425, scale 1.0 (section 11.2).
+- Caveat: validation sets are small (29 and 102 frames) and video 8968356 has incomplete labels (section 6), so the AP50 differences
+  between close models are not strong evidence; the gap to the CenterNets is large enough to hold.
+
+## 12. Distance-bin tables, all runs
 All 20 `report_train*.json` files are newer than the last change of `configs/camera.json` (15:51) and of `detector/distance.py` /
 `detector/report.py` (15:04); the nine older reports were re-run (`scripts/rerun_stale_reports.sh`, log `runs/rerun_stale.log`).
 Overall metrics and size bins did not depend on the distance code and are unchanged. Below: FOV 74 deg (assumed default), per distance
@@ -375,51 +452,89 @@ and >400 m (no GT in 0-200 m). Empty bins omitted. Saved: `runs/distance_tables_
 | fds8_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.373 | 0.590 | 0.111 | 49097 |
 | fds8_val_8968356 | 1.5 | 74 | >400m | 322 | 0.172 | 0.413 | 0.060 | 25783 |
 
-### 11.1 Score-threshold tuning, 0-200 m fold (`scripts/tune_thresholds.py --fold 0_200`, `runs/thr_0_200m.md/.json`)
-Same method as 10.1 (best F1 over thresholds 0.05-0.8, predictions kept from score 0.05). Tuned on the same 102 frames it is reported
-on, so optimistic; use the thresholds unchanged on the test set. `configs/camera.json` was not changed (user decision).
+## 13. Final model: test-set result (FastestDet, stride 16, 234,058 params)
+Trained on all train videos with no validation (`--val none`, 60 epochs; weights `runs/fastestdet_final/last.pt`, there is no best.pt
+without validation; 3405804 with incomplete labels and the 29 completed frames of 8968356 included), then evaluated **once** on the test
+set (`data/labels_cvat/test`, manually corrected; 242 frames = 2836001 + 13722963) with **thr 0.425, scale 1.0, tile 640**.
+Script `scripts/run_final_fastestdet.sh`; full report `runs/fastestdet_final/report_test.md/.json`. Do not retune thresholds on test.
 
-| model | scale | AP50 | thr (default 0.3): det rate / precision / F1 / FA per min | **best-F1 thr** | det rate | precision | F1 | false alarms/min | tracks detected | TTFD median, s |
-|---|---|---|---|---|---|---|---|---|---|---|
-| cn050 | 1.0 | 0.117 | 0.244 / 0.297 / 0.268 / 5287 | **0.3** | 0.244 | 0.297 | 0.268 | 5287 | 0.68 | 0.17 |
-| cn050 | 1.5 | 0.105 | 0.192 / 0.223 / 0.207 / 6116 | **0.35** | 0.179 | 0.267 | 0.215 | 4507 | 0.54 | 0.17 |
-| cn075 | 1.0 | 0.318 | 0.342 / 0.541 / 0.419 / 2647 | **0.25** | 0.384 | 0.481 | 0.427 | 3794 | 0.69 | 0.00 |
-| cn075 | 1.5 | 0.280 | 0.315 / 0.532 / 0.396 / 2534 | **0.25** | 0.356 | 0.459 | 0.401 | 3836 | 0.64 | 0.00 |
-| cn100 | 1.0 | 0.286 | 0.371 / 0.497 / 0.425 / 3424 | **0.3** | 0.371 | 0.497 | 0.425 | 3424 | 0.74 | 0.00 |
-| cn100 | 1.5 | 0.221 | 0.245 / 0.488 / 0.327 / 2358 | **0.25** | 0.275 | 0.420 | 0.333 | 3469 | 0.65 | 0.00 |
-| fd | 1.0 | 0.602 | 0.682 / 0.427 / 0.525 / 8358 | **0.6** | 0.533 | 0.769 | 0.630 | 1468 | 0.80 | 0.00 |
-| fd | 1.5 | 0.583 | 0.704 / 0.319 / 0.439 / 13744 | **0.6** | 0.535 | 0.693 | 0.604 | 2171 | 0.80 | 0.00 |
-| fds8 | 1.0 | 0.655 | 0.780 / 0.314 / 0.447 / 15625 | **0.7** | 0.567 | 0.774 | 0.655 | 1514 | 0.80 | 0.00 |
-| fds8 | 1.5 | 0.576 | 0.750 / 0.234 / 0.357 / 22454 | **0.7** | 0.501 | 0.722 | 0.591 | 1765 | 0.77 | 0.00 |
+| all test frames | GT | AP50 | detection rate | precision | false alarms/min | tracks detected | TTFD median, s |
+|---|---|---|---|---|---|---|---|
+| overall | 2097 | **0.194** | 0.431 | 0.157 | 7216 | 0.54 | 0.00 |
 
-- Best thresholds: CenterNets 0.25-0.35 (close to the default 0.3), FastestDet 0.6, FastestDet stride 8 0.7 (inflated objectness scores,
-  as on the 200-400 m fold).
-- Tuned best: FastestDet stride 8 at scale 1.0 (F1 0.655, detection rate 0.57, precision 0.77, 1514 FA/min), then FastestDet
-  stride 16 at 1.0 (F1 0.630, 1468 FA/min). Best CenterNet: cn100/cn075 at 1.0 (F1 0.43).
-- Tuning cuts false alarms/min by 5-10x for FastestDet (e.g. 8358 -> 1468) at a lower detection rate (0.68 -> 0.53).
-- Across both folds the stride-16/stride-8 FastestDet thresholds differ (0.5-0.6 vs 0.7-0.8), so a single threshold per model for the
-  final run needs a decision: average of the two folds, or the one for the distance range that matters most.
+By size (no FOV needed):
 
-### 11.2 Decision: one threshold per model = average of the two folds' best-F1 thresholds
-(user decision). Best thresholds from 10.1 (200-400 m fold) and 11.1 (0-200 m fold); the threshold depends on the inference scale.
-Use unchanged on the test set; do not retune there. The last column is a check (threshold maximising the mean F1 over both folds).
+| size bin | GT | AP50 | detection rate | precision | false alarms/min | tracks detected |
+|---|---|---|---|---|---|---|
+| >=28 px (~0-200 m) | 901 | 0.363 | 0.750 | 0.164 | 5128 | 0.80 |
+| 14-28 px (~200-400 m) | 623 | 0.178 | 0.363 | 0.143 | 2011 | 0.83 |
+| <14 px (~>400 m) | 573 | 0.000 | 0.002 | 0.019 | 77 | 0.20 |
 
-| model | scale | best thr 200-400 m | best thr 0-200 m | **average (use)** | check: max mean-F1 thr |
-|---|---|---|---|---|---|
-| cn050 | 1.0 | 0.15 | 0.30 | **0.225** | 0.20 |
-| cn050 | 1.5 | 0.25 | 0.35 | **0.30** | 0.25 |
-| cn075 | 1.0 | 0.15 | 0.25 | **0.20** | 0.20 |
-| cn075 | 1.5 | 0.25 | 0.25 | **0.25** | 0.25 |
-| cn100 | 1.0 | 0.20 | 0.30 | **0.25** | 0.25 |
-| cn100 | 1.5 | 0.30 | 0.25 | **0.275** | 0.30 |
-| fastestdet | 1.0 | 0.25 | 0.60 | **0.425** | 0.50 |
-| fastestdet | 1.5 | 0.50 | 0.60 | **0.55** | 0.60 |
-| fastestdet_s8 | 1.0 | 0.70 | 0.70 | **0.70** | 0.70 |
-| fastestdet_s8 | 1.5 | 0.80 | 0.70 | **0.75** | 0.70 |
+By estimated distance (FOV 74 deg, assumed default; the report also has 60 and 90 deg):
 
-**Decision (user): final run at inference scale 1.0**, with the scale-1.0 thresholds above (cn050 0.225, cn075 0.20, cn100 0.25,
-fastestdet 0.425, fastestdet_s8 0.70). **Note: scale 1.5 is better at far distances** - on the 200-400 m fold (8968356; vehicles mostly
-200-400 m and beyond) AP50 rises for every model (e.g. fastestdet 0.080 -> 0.416, cn050 0.086 -> 0.232); on the 0-200 m fold scale 1.0 is
-equal or better. If long range matters most, report scale 1.5 (thresholds in the table) next to the scale-1.0 final result.
-`configs/experiment.yaml`: `scale` stays 1.0 and `thr` per model was set to these values (centernet = cn050; cn075/cn100 via `--thr`).
-Side effect: the validation printed during training now uses these thresholds, so its P/R differ from older logs (AP50 is unaffected).
+| range | GT | AP50 | detection rate | precision | false alarms/min | tracks detected | TTFD median, s |
+|---|---|---|---|---|---|---|---|
+| 0-200 m | 714 | 0.406 | 0.868 | 0.128 | 6306 | 1.00 | 0.00 |
+| 200-400 m | 775 | 0.220 | 0.342 | 0.441 | 500 | 0.52 | 0.33 |
+| >400 m | 608 | 0.004 | 0.030 | 0.061 | 411 | 0.25 | 3.58 |
+
+Reading the result:
+- Test AP50 0.194 is far below the validation AP50 of 0.60 (0-200 m fold). The test scenes differ, and 573 of 2097 GT vehicles are
+  < 14 px: practically undetected (AP50 0.000).
+- Near vehicles (>= 28 px, 0-200 m) are found well (detection rate 0.75-0.87, all tracks detected, TTFD 0 s) but precision is very low
+  (0.13-0.16): thousands of false alarms/min. Precision is best at 200-400 m (0.44) with detection rate 0.34.
+- Thr 0.425 was chosen on validation videos; on the test videos it gives many false positives. Causes not checked yet (unlabelled
+  or ambiguous vehicles counted as FP, scene difference, threshold too low here). Inspect the false positives before changing anything.
+- Other models (CenterNet, stride 8) were not run on test; scale 1.5 would help at far distances (section 11.2).
+
+### 13.1 Retrained final FastestDet, 15 epochs; test at scale 1.0 and 1.5
+Reason: validation AP50 of FastestDet peaked at epoch 5 on the 0-200 m fold and declined afterwards (epoch 60: 0.54 vs 0.60), so the
+60-epoch final may be over-trained. Same data and settings, `--val none --epochs 15`, run `runs/fastestdet_final_ep15/last.pt`
+(script `scripts/run_final_fastestdet_ep15.sh`, reports `report_test.*` and `report_test_s1.5.*` in that folder). Thresholds = averages
+of the two validation folds (11.2): 0.425 at scale 1.0, 0.55 at scale 1.5. **This is the second look at the test set** (the epoch count was
+chosen from validation curves, but the test was opened twice, so treat these numbers as slightly selected).
+
+| model / setting | AP50 | detection rate | precision | false alarms/min | tracks detected | TTFD median, s |
+|---|---|---|---|---|---|---|
+| 60 epochs, scale 1.0, thr 0.425 (section 13) | 0.194 | 0.431 | 0.157 | 7216 | 0.54 | 0.00 |
+| **15 epochs, scale 1.0, thr 0.425** | **0.231** | 0.397 | 0.126 | 8576 | 0.52 | 0.00 |
+| 15 epochs, scale 1.5, thr 0.55 | 0.132 | 0.439 | 0.128 | 9324 | 0.57 | 0.00 |
+
+By estimated distance (FOV 74 deg, assumed default), AP50 / detection rate / precision:
+
+| range (GT) | 60 ep, 1.0 | 15 ep, 1.0 | 15 ep, 1.5 |
+|---|---|---|---|
+| 0-200 m (714) | 0.406 / 0.868 / 0.128 | **0.560** / 0.861 / 0.107 | 0.218 / 0.828 / 0.093 |
+| 200-400 m (775) | **0.220** / 0.342 / 0.441 | 0.150 / 0.276 / 0.363 | **0.285** / 0.381 / 0.523 |
+| >400 m (608) | 0.004 / 0.030 / 0.061 | 0.001 / 0.007 / 0.015 | 0.013 / 0.058 / 0.126 |
+
+By size (>=28 / 14-28 / <14 px), AP50: 60 ep 0.363 / 0.178 / 0.000; 15 ep scale 1.0: 0.474 / 0.091 / 0.000; 15 ep scale 1.5: 0.224 / 0.121 / 0.003.
+
+- 15 epochs improves overall AP50 on test (0.194 -> 0.231), driven by near vehicles (0-200 m AP50 0.41 -> 0.56), but is worse at 200-400 m
+  (0.22 -> 0.15) and detection rate / precision / false alarms are slightly worse. The difference is small and the test set has two videos,
+  so it is not clear evidence that 15 epochs is better.
+- Scale 1.5 behaves as on validation: better at far range (200-400 m AP50 0.285, precision 0.52, >400 m 0.013) and worse near (0-200 m 0.218),
+  so overall AP50 is lower (0.132). Per decision, the main result stays at scale 1.0; scale 1.5 is the option for long range.
+- Precision stays low (about 0.13) and false alarms are in the thousands/min at every setting; the <14 px vehicles are still not detected.
+  The next useful step is to look at the false positives (unlabelled vehicles? duplicates?) rather than more epoch/threshold tuning.
+
+## 14. Test results summary: final FastestDet, 60 vs 15 epochs (scale 1.0)
+Test set: 242 frames (2836001 + 13722963), 2097 manually corrected GT vehicles, thr 0.425, tile 640, FOV 74 deg (assumed). Details and the
+scale-1.5 run: sections 13 and 13.1. Reports: `runs/fastestdet_final/report_test.*` (60 epochs), `runs/fastestdet_final_ep15/report_test.*` (15 epochs).
+
+### Test results
+| model | epochs | scale | thr | AP50 | detection rate | precision | false alarms/min | tracks detected | TTFD median, s |
+|---|---|---|---|---|---|---|---|---|---|
+| FastestDet | 60 | 1.0 | 0.425 | 0.194 | 0.431 | 0.157 | 7216 | 0.54 | 0.00 |
+| FastestDet | 15 | 1.0 | 0.425 | **0.231** | 0.397 | 0.126 | 8576 | 0.52 | 0.00 |
+
+### AP50 by estimated distance
+| distance range | GT vehicles | AP50, 60 epochs | AP50, 15 epochs |
+|---|---|---|---|
+| 0-200 m | 714 | 0.406 | **0.560** |
+| 200-400 m | 775 | **0.220** | 0.150 |
+| > 400 m | 608 | 0.004 | 0.001 |
+| all | 2097 | 0.194 | **0.231** |
+
+The distance bins are estimates (assumed FOV 74 deg, 4.5 m reference car); the reports also contain FOV 60 and 90 deg. Note that 15 epochs
+was chosen from validation curves and the test set was looked at twice (see 13.1); the difference between the two models is small.
