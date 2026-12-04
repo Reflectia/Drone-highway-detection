@@ -155,7 +155,7 @@ All of them are reported overall and per range:
   teaches the model that those cars are background. Other train videos (3405804, 8457857) not yet audited the same way.
   Why the labeler missed them: on the motorway crop YOLOv8x finds **0 vehicles even at 3-4x enlargement and conf 0.05**;
   RT-DETR-L finds ~17-21 boxes only at conf 0.06-0.19 (about 7 real cars, the rest false). So auto candidates cannot
-  complete this video. Prepared for manual completion: `cvat_package_candidates/train/8968356-.../` (every 4th frame = 29
+  complete this video. Prepared for manual completion: `data/cvat_package_candidates/train/8968356-.../` (every 4th frame = 29
   frames; existing labels + 130 YOLOv8x candidates from `scripts/make_candidates.py`). The backbone comparison
   (`scripts/run_backbone_comparison.sh`) was stopped at ~epoch 35 of the first run (80K model); restart it after the labels
   are fixed. After importing the 29 completed frames, the other 87 frames of 8968356 must be EXCLUDED from training
@@ -225,7 +225,7 @@ All of them are reported overall and per range:
 
 ## 9. Status and next steps
 - Done: folders, frame extraction, ensemble labeling of all test + train frames (`data/labels_v3`), model/training/metrics/report
-  code, CVAT packages for test and train (`cvat_package/`), **both test videos corrected** (`data/labels_cvat/test`).
+  code, CVAT packages for test and train (`data/cvat_package/`, how-to in `docs/cvat.md`), **both test videos corrected** (`data/labels_cvat/test`).
   **All train and test labels are now manually corrected** (`data/labels_cvat/{train,test}`); `detector.train` and
   `detector.evaluate` read them by default (`--labels labels_cvat`). `data/labels/` holds stale v2 labels, ignore it.
 - Next: finish labeling -> import to CVAT and correct (test first) -> rerun overfit sanity -> the two validation

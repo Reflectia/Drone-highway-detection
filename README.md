@@ -50,7 +50,7 @@ Run everything from the project root with the venv active.
    ```
    (`scripts/auto_label.py` is the simpler YOLOv8x-only labeler.)
 3. **Build CVAT packages**, one per video, then import and correct them in CVAT
-   (steps in [cvat_package/README.md](cvat_package/README.md)):
+   (output in `data/cvat_package/`; steps in [docs/cvat.md](docs/cvat.md)):
    ```
    python scripts/make_cvat_package.py --labels labels_v3 --split test
    python scripts/make_cvat_package.py --labels labels_v3 --split train
@@ -67,7 +67,7 @@ Run everything from the project root with the venv active.
 6. **Train.** The model and defaults come from `configs/experiment.yaml`; command-line flags override it.
    ```
    python -m detector.train --overfit 20 --epochs 40            # sanity check, loss should fall
-   python -m detector.train --val 3405804-hd_1920_1080_30fps    # hold out one video (0-200 m)
+   python -m detector.train --val 8457857-hd_1920_1080_24fps      # hold out one video (0-200 m)
    python -m detector.train --val 8968356-hd_1920_1080_30fps    # hold out one video (200-400 m)
    python -m detector.train --val none --epochs 80              # final, all train videos
    python -m detector.train --model fastestdet                  # the baseline model

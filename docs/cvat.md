@@ -1,6 +1,6 @@
 # CVAT import / review / export
 
-Packages are built by `scripts/make_cvat_package.py` (one folder per video under `<split>/<video>/`).
+Packages are built by `scripts/make_cvat_package.py` (one folder per video under `data/cvat_package/<split>/<video>/`).
 Current labels: `data/labels_v3` (ensemble pseudo-labels). Test first, train after labeling finishes.
 
 ## 1. Create a task (once per video)

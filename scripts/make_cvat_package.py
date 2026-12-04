@@ -1,6 +1,6 @@
 """Build CVAT import packages, one per video (= one CVAT task per video).
 
-For each video, in cvat_package/<split>/<video>/ :
+For each video, in data/cvat_package/<split>/<video>/ :
     images.zip                 frames (jpg, stored flat)  -> use to CREATE the task
     yolo11_annotations.zip     labels, CVAT "YOLO 1.1" format   -> Task menu > Upload annotations > YOLO 1.1
     cvat11_annotations.zip     labels, CVAT "CVAT 1.1" xml      -> fallback if the YOLO import complains
@@ -40,7 +40,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--labels", default="labels_v3", help="folder under data/ with the labels to import")
     ap.add_argument("--split", default="test")
-    ap.add_argument("--out", default="cvat_package")
+    ap.add_argument("--out", default="data/cvat_package", help="output folder, relative to the project root")
     ap.add_argument("--video", default=None, help="only videos whose id starts with this")
     ap.add_argument("--every", type=int, default=1, help="use frames 0, N, 2N, ... only")
     a = ap.parse_args()
@@ -56,7 +56,7 @@ def main():
         if a.video and not vid.startswith(a.video):
             continue
         imgs = imgs[::a.every]
-        missing =[f.name for f in imgs if not (lab_dir / f"{f.stem}.txt").exists()]
+        missing = [f.name for f in imgs if not (lab_dir / f"{f.stem}.txt").exists()]
         if missing:
             print(f"[skip] {vid}: {len(missing)}/{len(imgs)} frames have no label file yet in {lab_dir.name}")
             continue
