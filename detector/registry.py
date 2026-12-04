@@ -18,8 +18,9 @@ TYPES = {
     "centernet": (lambda kw, pre: CenterNetLite(kw.get("backbone", "mobilenetv3_small_050"), pretrained=pre and kw.get("pretrained", True),
                                                 neck_ch=kw.get("neck_ch", 32)),
                   make_targets, ("backbone", "pretrained", "neck_ch")),
-    "fastestdet": (lambda kw, pre: FastestDet(init=kw.get("init", "coco") if pre else "none"),
-                   fastestdet_encoder, ("init",)),
+    "fastestdet": (lambda kw, pre: FastestDet(init=kw.get("init", "coco") if pre else "none",
+                                              stride=kw.get("stride", 16)),
+                   fastestdet_encoder, ("init", "stride")),
 }
 
 

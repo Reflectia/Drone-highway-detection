@@ -41,6 +41,8 @@ def main():
     ap.add_argument("--labels", default="labels_v3", help="folder under data/ with the labels to import")
     ap.add_argument("--split", default="test")
     ap.add_argument("--out", default="cvat_package")
+    ap.add_argument("--video", default=None, help="only videos whose id starts with this")
+    ap.add_argument("--every", type=int, default=1, help="use frames 0, N, 2N, ... only")
     a = ap.parse_args()
 
     img_dir = ROOT / "data" / "images" / a.split
@@ -51,7 +53,10 @@ def main():
             by_video[f.stem.rsplit("_", 1)[0]].append(f)
 
     for vid, imgs in by_video.items():
-        missing = [f.name for f in imgs if not (lab_dir / f"{f.stem}.txt").exists()]
+        if a.video and not vid.startswith(a.video):
+            continue
+        imgs = imgs[::a.every]
+        missing =[f.name for f in imgs if not (lab_dir / f"{f.stem}.txt").exists()]
         if missing:
             print(f"[skip] {vid}: {len(missing)}/{len(imgs)} frames have no label file yet in {lab_dir.name}")
             continue

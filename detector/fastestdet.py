@@ -142,14 +142,19 @@ class FastestDet(nn.Module):
     """Input: float RGB in [0,1], B x 3 x H x W with H, W multiples of 32.
     Output: B x 5 x H/16 x W/16 = [obj (sigmoid), tx, ty, tw, th] (raw box values, see decode)."""
 
-    stride = STRIDE
     loss_names = ("iou", "obj")
 
-    def __init__(self, init="coco"):
+    def __init__(self, init="coco", stride=STRIDE):
+        """stride 16 = upstream design. stride 8 = finer grid: P1 is not pooled, P2 / P3 are upsampled x2 / x4
+        (same layers and parameter count, 4x the neck + head compute)."""
         super().__init__()
+        if stride not in (8, 16):
+            raise ValueError(f"stride must be 8 or 16, got {stride!r}")
+        self.stride = stride
         chans = [-1, 24, 48, 96, 192]
         self.backbone = ShuffleNetV2([4, 8, 4], chans)
         self.upsample = nn.Upsample(scale_factor=2, mode="nearest")
+        self.upsample4 = nn.Upsample(scale_factor=4, mode="nearest")  # stride 8 only (no parameters)
         self.avg_pool = nn.AvgPool2d(kernel_size=3, stride=2, padding=1)
         self.SPP = SPP(sum(chans[-3:]), chans[-2])
         self.detect_head = DetectHead(chans[-2])  # one class: no class branch
@@ -170,7 +175,10 @@ class FastestDet(nn.Module):
         assert x.shape[-1] % 32 == 0 and x.shape[-2] % 32 == 0, f"input {tuple(x.shape[-2:])} not a multiple of 32"
         x = x.flip(1)  # RGB -> BGR, as upstream
         p1, p2, p3 = self.backbone(x)
-        p = torch.cat((self.avg_pool(p1), p2, self.upsample(p3)), 1)
+        if self.stride == 16:
+            p = torch.cat((self.avg_pool(p1), p2, self.upsample(p3)), 1)
+        else:
+            p = torch.cat((p1, self.upsample(p2), self.upsample4(p3)), 1)
         return self.detect_head(self.SPP(p))
 
     # -- decoding -> boxes in input pixels
@@ -181,10 +189,11 @@ class FastestDet(nn.Module):
         b, _, h, w = out.shape
         obj = out[:, 0]
         gy, gx = torch.meshgrid(torch.arange(h, device=out.device), torch.arange(w, device=out.device), indexing="ij")
-        cx = (out[:, 1].tanh() + gx) * STRIDE
-        cy = (out[:, 2].tanh() + gy) * STRIDE
-        bw = out[:, 3].sigmoid() * (w * STRIDE)
-        bh = out[:, 4].sigmoid() * (h * STRIDE)
+        s = self.stride
+        cx = (out[:, 1].tanh() + gx) * s
+        cy = (out[:, 2].tanh() + gy) * s
+        bw = out[:, 3].sigmoid() * (w * s)
+        bh = out[:, 4].sigmoid() * (h * s)
         boxes = torch.stack([cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2], -1).reshape(b, h * w, 4)
         scores, idx = obj.reshape(b, -1).topk(min(4 * k, h * w))
         return boxes.gather(1, idx[..., None].expand(-1, -1, 4)), scores

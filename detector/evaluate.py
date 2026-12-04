@@ -26,7 +26,9 @@ def main():
     p.add_argument("--tile", type=int)
     p.add_argument("--thr", type=float)
     p.add_argument("--fps", type=float, help="frame rate the frames were extracted at")
+    p.add_argument("--tag", help="suffix for the report file names, e.g. _s1.5 -> report_train_s1.5.md")
     cli = vars(p.parse_args())
+    tag = cli.pop("tag", "")
     cfg = load_config(cli.pop("config", None))
     a, spec = resolve(cfg, "test", cli)
 
@@ -52,8 +54,8 @@ def main():
     md = to_markdown(res, samples, a["thr"], a["fps"], a["scale"])
     print(md)
     out = weights.parent
-    (out / f"report_{a['split']}.md").write_text(md, encoding="utf-8")
-    (out / f"report_{a['split']}.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
+    (out / f"report_{a['split']}{tag}.md").write_text(md, encoding="utf-8")
+    (out / f"report_{a['split']}{tag}.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

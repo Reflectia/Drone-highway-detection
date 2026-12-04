@@ -7,7 +7,7 @@
 # null = "not set here, take the next level". Another file: --config path/to/other.yaml
 
 train:
-  model: fastestdet            # centernet | fastestdet  (any key of `models:` below)
+  model: fastestdet            # centernet | fastestdet | fastestdet_s8  (any key of `models:` below)
   val: [none]                  # held-out video id(s) or [none]. e.g. [3405804-hd_1920_1080_30fps]
   overfit: 0                   # N > 0: sanity check on N frames, no augmentation, validate on the same frames
   epochs: 60
@@ -28,6 +28,7 @@ test:
   weights:                     # checkpoint per model (a path given with --weights wins)
     centernet: runs/centernet_final/best.pt
     fastestdet: runs/fastestdet_final/best.pt
+    fastestdet_s8: runs/fastestdet_s8_final/best.pt
   split: test
   video: null                  # list of video ids to restrict to, or null for all
   labels: labels_cvat
@@ -53,8 +54,19 @@ models:
   fastestdet:                  # baseline, 234K params (1 class), single stride-16 head
     type: fastestdet
     init: coco                 # coco = upstream COCO weights (class branch dropped) | imagenet = backbone only | none
+    stride: 16                 # output grid: 16 = upstream design | 8 = finer grid (same params, 4x neck+head compute)
     imgsz: 512                 # must be a multiple of 32
     lr: 1.0e-3
     tile: 640                  # multiple of 32
     scale: 1.0
     thr: 0.3                   # obj score is IoU-like and usually lower than a heatmap peak: tune on validation
+
+  fastestdet_s8:               # FastestDet, MODIFIED: stride-8 grid (not the published architecture)
+    type: fastestdet
+    init: coco                 # all weights load; neck/head must adapt to the finer grid, so expect more epochs
+    stride: 8
+    imgsz: 512
+    lr: 1.0e-3
+    tile: 640
+    scale: 1.0
+    thr: 0.3

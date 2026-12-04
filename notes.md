@@ -47,7 +47,10 @@ All of them are reported overall and per range:
   `data/labels/{train,test}` (YOLO txt, class 0); `runs/` (outputs); `weights/` (YOLOv8x, RT-DETR-L).
 - **Train = 4 videos, test = 2 videos.** Splits are always **by video, never by frame** (frames 1/6 s apart are near duplicates).
 - Validation during development: **2 runs (decision), each trains on 3 videos and validates on the 4th**:
-  - run 1: validate on **3405804** (top-down, ~86 m, the 0-200 m range): `--val 3405804-hd_1920_1080_30fps`
+  - run 1: validate on **8457857** (top-down, ~116 m, the 0-200 m range): `--val 8457857-hd_1920_1080_24fps`
+    (**changed 2026-12-03** from 3405804, whose labels are incomplete; labels of 8457857 look complete)
+  - **Decision: 3405804 stays in TRAINING with its current (incomplete) labels.** Known risk: its unlabeled bus, cars and
+    motorcycles act as negatives. If results look odd on dense scenes, correct a subset of it or leave it out.
   - run 2: validate on **8968356** (top-down, ~326 m, the 200-400 m range): `--val 8968356-hd_1920_1080_30fps`
   - the oblique video 5382494 stays in the training set in both runs (it is the only oblique train video).
   - Caveat: 8968356 is ~326 m only at the assumed 74 deg FOV (~426 m at 60 deg, ~246 m at 90 deg), so its bin depends on the FOV.
@@ -150,6 +153,20 @@ All of them are reported overall and per range:
   labels" only shows that both share the same blind spot. Consequences: (1) validation metrics on 8968356 are unreliable
   (correct detections count as false positives); (2) any run that trains on 8968356 (the 0-200 m fold, the final model)
   teaches the model that those cars are background. Other train videos (3405804, 8457857) not yet audited the same way.
+  Why the labeler missed them: on the motorway crop YOLOv8x finds **0 vehicles even at 3-4x enlargement and conf 0.05**;
+  RT-DETR-L finds ~17-21 boxes only at conf 0.06-0.19 (about 7 real cars, the rest false). So auto candidates cannot
+  complete this video. Prepared for manual completion: `cvat_package_candidates/train/8968356-.../` (every 4th frame = 29
+  frames; existing labels + 130 YOLOv8x candidates from `scripts/make_candidates.py`). The backbone comparison
+  (`scripts/run_backbone_comparison.sh`) was stopped at ~epoch 35 of the first run (80K model); restart it after the labels
+  are fixed. After importing the 29 completed frames, the other 87 frames of 8968356 must be EXCLUDED from training
+  (move their files out of `data/labels_cvat/train`), because their labels stay incomplete.
+
+  **DONE 2026-12-03: 8968356 completed by hand on 29 frames** (every 4th, task 7: 1161 boxes, 40/frame). The old labels held
+  only 32% of them (missed 93% of boxes <14 px and 56% of 14-28 px). The old files are in `data/labels_cvat_incomplete/train`;
+  `data/labels_cvat/train` now has 466 frames (8968356: 29 frames only).
+  **Audit of the other train videos (one frame each):** 8457857 frame 50 looks complete. **3405804 frame 70 is
+  incomplete**: a bus, several cars and many motorcycles in the dense top-right jam are unlabeled and some boxes cover
+  clusters, so it is not a trustworthy validation video until corrected (or restricted to a corrected subset).
 - **These are pseudo-labels.** They are reviewed and corrected in **CVAT (run with Docker)**.
   The **test labels must be corrected by hand**, otherwise the metrics only measure agreement with the labeler.
 
@@ -166,6 +183,21 @@ All of them are reported overall and per range:
   tiled inference, same metrics and distance report. Its single stride-16 head is weak on tiny cars at 352 px, so it gets
   tiles / larger input to make it a fair lower bound. Details of its repo (`dd-ge/FastestDet`) to be checked when we start.
   An optional zero-shot COCO evaluation may be added as an extra floor, but it is not the comparison.
+  **Experiment (queued 2026-12-03):** same split for all models - validate on 8968356 (29 trusted frames), train on 3405804,
+  5382494, 8457857. CenterNet backbones (80K / 138K / 197K): `scripts/run_backbone_comparison.sh`; FastestDet (234K, COCO init):
+  `scripts/run_fastestdet_val.sh` (starts after the CenterNet runs). Compare with
+  `python scripts/summarize_runs.py cn050_val_8968356 cn075_val_8968356 cn100_val_8968356 fd_val_8968356`.
+  Each model keeps its own default lr / imgsz / thr from `configs/experiment.yaml`; AP50 is threshold-free, while precision,
+  recall and false alarms depend on `thr` (FastestDet's score scale differs, tune it on validation before comparing those).
+  **Queued after those (`scripts/run_fastestdet_extra.sh`):** (1) the finished checkpoints re-evaluated at inference
+  `scale 1.5`, tile 640 (reports `report_train_s1.5.*`; `scale` in the config only affects validation/test inference, not
+  training, so this replaces a second identical FastestDet training run); (2) FastestDet with the stride-8 grid
+  (`fastestdet_s8`, not the published architecture) trained on the same split as `fds8_val_8968356`. Table rows for a
+  scale-1.5 report: `python scripts/summarize_runs.py fd_val_8968356:report_train_s1.5 ...`.
+  **0-200 m fold (`scripts/run_fold_0_200m.sh`, queued last):** validate on 8457857 (102 frames), train on 3405804 (147) +
+  5382494 (188) + 8968356 (29 completed frames) = 364 frames. All five models (`cn050/cn075/cn100/fd/fds8_val_8457857`), each
+  with a scale-1.0 and a scale-1.5 report. Run order of the whole queue: 200-400 m CenterNets -> FastestDet baseline ->
+  scale-1.5 evals + FastestDet stride 8 -> 0-200 m fold (5 models).
 - **YOLO pruning was also considered for the detector and discarded.** Pruning a YOLO model down to <500K parameters
   would need training from scratch (pruned weights lose their pretrained value, and a heavy cut needs long retraining),
   and we have very little data (4 train videos, 553 frames). A small model with ImageNet-pretrained backbone fits this better.
@@ -198,3 +230,56 @@ All of them are reported overall and per range:
   `detector.evaluate` read them by default (`--labels labels_cvat`). `data/labels/` holds stale v2 labels, ignore it.
 - Next: finish labeling -> import to CVAT and correct (test first) -> rerun overfit sanity -> the two validation
   runs (0-200 m and 200-400 m) -> FastestDet baseline -> final training -> one test run -> write up results with all assumptions above.
+
+## 10. Results: 200-400 m fold (validation video 8968356, 29 completed frames)
+Train: 3405804 + 5382494 + 8457857 (3405804 has incomplete labels, kept by decision). 60 epochs, best.pt chosen by val AP50
+on the same frames (slightly optimistic). Rows "(s1.5)" = the same checkpoint evaluated at inference scale 1.5 (tile 640),
+no retraining. FOV assumed 74 deg; sizes: >=28 / 14-28 / <14 px at 1920 px long side. Generated by `scripts/summarize_runs.py`
+(also saved in `runs/summary_200_400m.md`).
+
+| run | model | params | epochs done | best val AP50 (training) | **AP50 (best.pt)** | detection rate | precision | false alarms/min | tracks detected | TTFD median, s | AP50 by size: >=28 / 14-28 / <14 px |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| cn050_val_8968356 | centernet | 80,461 | 60 | 0.086 | **0.086** | 0.070 | 0.411 | 1440 | 0.24 | 0.17 | 0.038 / 0.091 / 0.163 |
+| cn050_val_8968356 (s1.5) | centernet | 80,461 | 60 | 0.086 | **0.232** | 0.200 | 0.590 | 1999 | 0.37 | 0.17 | 0.107 / 0.189 / 0.363 |
+| cn075_val_8968356 | centernet | 137,917 | 60 | 0.069 | **0.069** | 0.060 | 0.324 | 1812 | 0.21 | 0.33 | 0.027 / 0.109 / 0.027 |
+| cn075_val_8968356 (s1.5) | centernet | 137,917 | 60 | 0.069 | **0.226** | 0.214 | 0.529 | 2756 | 0.44 | 0.17 | 0.066 / 0.266 / 0.220 |
+| cn100_val_8968356 | centernet | 196,573 | 60 | 0.058 | **0.058** | 0.062 | 0.294 | 2148 | 0.21 | 0.33 | 0.049 / 0.074 / 0.036 |
+| cn100_val_8968356 (s1.5) | centernet | 196,573 | 60 | 0.058 | **0.157** | 0.232 | 0.395 | 5114 | 0.48 | 0.00 | 0.001 / 0.157 / 0.204 |
+| fd_val_8968356 | fastestdet | 234,058 | 60 | 0.080 | **0.080** | 0.131 | 0.290 | 4618 | 0.45 | 0.17 | 0.219 / 0.122 / 0.025 |
+| fd_val_8968356 (s1.5) | fastestdet | 234,058 | 60 | 0.080 | **0.416** | 0.516 | 0.456 | 8876 | 0.87 | 0.00 | 0.237 / 0.520 / 0.393 |
+| fds8_val_8968356 | fastestdet_s8 | 234,058 | 60 | 0.058 | **0.058** | 0.153 | 0.062 | 33381 | 0.46 | 0.17 | 0.045 / 0.106 / 0.025 |
+| fds8_val_8968356 (s1.5) | fastestdet_s8 | 234,058 | 60 | 0.058 | **0.318** | 0.541 | 0.094 | 74880 | 0.88 | 0.00 | 0.049 / 0.375 / 0.356 |
+
+Observations:
+- Scale 1.0: everything is poor (AP50 <= 0.086); the smallest backbone (cn050) is best among CenterNets, so capacity is not the limit.
+- Inference scale 1.5 helps every model a lot (cn050 0.086 -> 0.232, FastestDet 0.080 -> 0.416): targets are tiny, upscaling matters.
+- Best on this fold: FastestDet stride 16 at scale 1.5 (AP50 0.416, detection rate 0.52, precision 0.46) - but it has 234K params
+  vs 80K and many false alarms/min (8876). Best CenterNet: cn050 at 1.5 (AP50 0.232, precision 0.59, 1999 FA/min).
+- FastestDet stride 8 gives higher recall but very low precision (0.06-0.09) at thr 0.3: threshold not tuned, so precision is not comparable yet.
+- Caveat: only 29 validation frames; false alarms/min are inflated by unlabeled/ambiguous tiny vehicles and the fixed threshold 0.3.
+
+### 10.1 Score-threshold tuning, 200-400 m fold (`scripts/tune_thresholds.py`, `runs/thr_200_400m.md/.json`)
+One inference pass per checkpoint/scale (predictions kept from score 0.05), then thresholds 0.05-0.8 scored; the threshold with
+the best F1 (detection rate vs precision) is chosen. AP50 is threshold-independent (tiny differences vs section 10 come from the
+0.05 score floor). **Tuned on the same 29 frames it is reported on, so optimistic; take the thresholds, not the numbers,
+to the test run and do not retune there.** Re-run with `--fold 0_200` when the 0-200 m fold finishes.
+
+| model | scale | AP50 | thr (default 0.3): det rate / precision / F1 / FA per min | **best-F1 thr** | det rate | precision | F1 | false alarms/min | tracks detected | TTFD median, s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| cn050 | 1.0 | 0.084 | 0.070 / 0.411 / 0.119 / 1440 | **0.15** | 0.176 | 0.172 | 0.174 | 12228 | 0.44 | 0.17 |
+| cn050 | 1.5 | 0.230 | 0.200 / 0.590 / 0.299 / 1999 | **0.25** | 0.243 | 0.462 | 0.318 | 4072 | 0.45 | 0.17 |
+| cn075 | 1.0 | 0.068 | 0.060 / 0.324 / 0.102 / 1812 | **0.15** | 0.174 | 0.161 | 0.167 | 13047 | 0.51 | 0.17 |
+| cn075 | 1.5 | 0.225 | 0.214 / 0.529 / 0.305 / 2756 | **0.25** | 0.237 | 0.430 | 0.305 | 4531 | 0.46 | 0.17 |
+| cn100 | 1.0 | 0.058 | 0.062 / 0.294 / 0.102 / 2148 | **0.2** | 0.127 | 0.178 | 0.148 | 8441 | 0.37 | 0.17 |
+| cn100 | 1.5 | 0.157 | 0.232 / 0.395 / 0.292 / 5114 | **0.3** | 0.232 | 0.395 | 0.292 | 5114 | 0.48 | 0.00 |
+| fd | 1.0 | 0.080 | 0.131 / 0.290 / 0.180 / 4618 | **0.25** | 0.140 | 0.269 | 0.184 | 5512 | 0.46 | 0.17 |
+| fd | 1.5 | 0.415 | 0.516 / 0.456 / 0.484 / 8876 | **0.5** | 0.463 | 0.577 | 0.514 | 4903 | 0.81 | 0.00 |
+| fds8 | 1.0 | 0.058 | 0.153 / 0.062 / 0.088 / 33381 | **0.7** | 0.108 | 0.240 | 0.149 | 4916 | 0.28 | 0.17 |
+| fds8 | 1.5 | 0.318 | 0.541 / 0.094 / 0.161 / 74880 | **0.8** | 0.366 | 0.504 | 0.424 | 5189 | 0.66 | 0.00 |
+
+- Best thresholds differ strongly per model: CenterNets 0.15-0.3, FastestDet 0.25 (scale 1.0) / 0.5 (1.5), FastestDet stride 8 0.7-0.8
+  (its objectness scores are inflated: the default 0.3 gave precision 0.06-0.09). The default 0.3 was unfair to FastestDet.
+- With tuned thresholds FastestDet scale 1.5 is still best (F1 0.514, detection rate 0.46, precision 0.58, 4903 FA/min), stride 8 is second
+  (F1 0.424), then cn050 (F1 0.318, 80K params). F1 is only one operating point: if detection rate matters more than
+  false alarms, choose a lower threshold from the sweep (`runs/thr_200_400m.json` has every threshold).
+- False alarms/min stay in the thousands for every model: the 29 validation frames contain many vehicles too small to label reliably.
