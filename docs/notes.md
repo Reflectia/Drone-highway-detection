@@ -78,7 +78,104 @@ All of them are reported overall and per range:
 - Upgrade: **ensemble of YOLOv8x + RT-DETR-L, each also on the flipped frame, fused with WBF**
   (`scripts/auto_label_ensemble.py`, output `data/labels_v3/`). A trial gave much better recall, with some
   false boxes and merged neighbours.
-- **Pseudo-label quality** 
+
+### 6.1 Auto-labeler v1: YOLOv8x + SAHI (`scripts/auto_label.py`)
+- **Classes:** COCO car(2), motorcycle(3), bus(5), truck(7) are merged into one class `0 = vehicle`. Everything else is dropped.
+- **Why SAHI:** the vehicles are 10-40 px in a 1920x1080 frame. YOLOv8x resizes the whole frame to 640 px, which shrinks
+  them to 3-13 px, so it sees almost nothing. SAHI cuts the frame into tiles, runs the detector on each tile at full
+  resolution and maps the boxes back to the frame.
+- **How it works:**
+  1. Tiles of `--slice` px (decided: **320**) with `--overlap` 0.25 (so the step is 240 px, and a vehicle cut by one tile edge
+     is whole in the next tile). With 640 px tiles the vehicles were still too small for YOLO, so many were missed.
+  2. `perform_standard_pred=True` adds one extra pass on the whole frame, for large vehicles that would be cut by tiles.
+  3. The tile boxes and the full-frame boxes are merged by **GREEDYNMM** with the **IOS** metric, threshold 0.5.
+     IOS = intersection / area of the *smaller* box (plain IoU would not merge a small box cut by a tile edge with the
+     bigger full box, IOS does, because the small box is mostly inside the big one). The box with the higher score is kept and
+     the other is merged into it.
+  4. Boxes are clipped to the frame, boxes smaller than 2 px are dropped, and each box is written as a YOLO line
+     `0 cx cy w h` (normalised by the image width and height).
+- **Weakness:** one model with one view. Nothing checks a box, so every false box above the threshold is written
+  (shadows, road marks, one box over two close cars) and any car the model does not see in a tile is lost.
+  The fix would be a lower threshold, but this brings more false boxes. Hence the ensemble.
+
+### 6.2 Auto-labeler v3: ensemble + flip TTA + WBF (`scripts/auto_label_ensemble.py`)
+- **Idea:** ask 4 "voters" and keep a box only if enough of them agree. A real vehicle is found by several
+  passes, a false box (shadow, road mark) usually by one. The voters differ in 2 ways:
+  - 2 **models** with different architecture, so they make different mistakes: YOLOv8x (CNN, `weights/yolov8x.pt`)
+    and RT-DETR-L (transformer, `weights/rtdetr-l.pt`);
+  - 2 **views**: the original frame and the horizontally **flipped** frame (flip test-time augmentation). The flipped frame
+    gives the model a mirrored picture with different pixels, so it gives a partly independent answer.
+  - 2 models x 2 flips = **n_pass = 4 prediction sets** per frame.
+- **Each pass** (`run_pass`) = the same SAHI as in 6.1 (320 px tiles, 25% overlap, full-frame pass, GREEDYNMM/IOS 0.5),
+  with a low per-pass threshold `--conf 0.20`, because the voting later removes the false boxes. Then:
+  keep only COCO vehicle classes; if the frame was flipped, map the box back with `x1' = W - x2`, `x2' = W - x1`, so all 4 sets
+  are in the coordinates of the original frame; boxes are normalised to 0..1 (`/ [W, H, W, H]`), as WBF needs.
+- **Fusion with WBF (Weighted Boxes Fusion, `ensemble_boxes`)**, all weights 1, all labels the same (one class),
+  `iou_thr=0.55`, `skip_box_thr=0.20`, `conf_type="avg"`:
+  1. All boxes of the 4 sets are sorted by score. Each box is compared with the existing fused boxes; if IoU >= 0.55 with one
+     of them it joins that **cluster**, otherwise it starts a new cluster.
+  2. **Box of the cluster** = average of the member coordinates **weighted by their scores** (a confident pass has more
+     influence). Unlike NMS, no box is thrown away: the result is a better position than any single box. This is why it
+     is used instead of NMS: it also averages the localisation error of the models.
+  3. **Score of the cluster** (`avg`), with T = n_pass = 4 and n = number of boxes in the cluster:
+
+         score = mean(member scores) * min(n, T) / T
+
+     So the score is the mean confidence, scaled by the share of the 4 passes that found the box.
+  After each new box, the cluster box and score are recomputed.
+- **Final decision** with `--final-conf 0.30` and `--review-conf 0.15`:
+
+  | Fused score | What happens |
+  |---|---|
+  | >= 0.30 | **written** to `data/labels_v3/<split>/*.txt` (green in the preview) |
+  | 0.15 - 0.30 | **not written**, only drawn in **yellow** in `runs/autolabel_preview_labels_v3/`, as a candidate to check in CVAT |
+  | < 0.15 | dropped |
+
+  Boxes smaller than 2 px are not written.
+- **What the threshold means in practice** (every member score is >= 0.20 because of `--conf`):
+
+  | Passes that found the box (n of 4) | Written if the mean score is | Example |
+  |---|---|---|
+  | 1 | **never** (max 1.0 x 1/4 = 0.25 < 0.30) | a box seen by 1 pass, even with score 0.99, becomes 0.25 -> yellow only if its score >= 0.60 |
+  | 2 | >= 0.60 | 0.7 and 0.6 -> 0.65 x 2/4 = 0.325 -> written |
+  | 3 | >= 0.40 | 0.5, 0.4, 0.4 -> 0.43 x 3/4 = 0.325 -> written |
+  | 4 | >= 0.30 | 0.35 on average -> written |
+
+  Yellow band: a box found by 1 pass needs a score >= 0.60 (0.60/4 = 0.15), by 2 passes a mean >= 0.30.
+  So **a box must be found by at least 2 of the 4 passes, and the more passes agree, the lower the confidence we
+  accept**. A weak box (0.2-0.3) needs all 4 passes. The yellow band is the list of "one pass saw it with high confidence"
+  boxes, which are the most likely missed real vehicles, to check by hand.
+- **Why these numbers:** `--conf 0.20` keeps weak detections of tiny cars that a high threshold would drop before the
+  vote; `iou_thr 0.55` is slightly above 0.5 so two close cars (IoU of their boxes is small) are not merged into
+  one, while the same car seen by different models (IoU usually 0.7+) is merged; `final-conf 0.30` = "at least 2 agreeing
+  passes" (see the table). `--no-flip` gives T=2, and then the same formula needs both models.
+- **What the ensemble fixed:** much better recall than v1 (seen in a trial on a few frames; the trial still had some false boxes and merged neighbours).
+- **What it did not fix** (measured in the next section): (a) tiny vehicles, <14 px at 1920 px: none of the passes sees
+  them, so the vote has nothing to work with (recall 3% on 2836001); (b) WBF **merges neighbours**: two touching
+  cars give one cluster when both models draw a box over both (IoU >= 0.55 with the merged box), and
+  agreement between passes does not remove a mistake that all 4 passes share (large false boxes: 11-38% of the
+  >= 28 px boxes depending on the video, worst on the oblique 5382494).
+- **Cost:** 4 SAHI passes of 2 big models per frame, so it is slow (at least 4x v1, 2 models x 2 flips, GPU `cuda:0`). It is only run once per
+  frame (labels are cached, `--overwrite` to redo). Trial: `--splits test --limit 5 --out labels_v3_try`.
+- The output of the labeler is **not** the final label, it is the starting point for the manual CVAT correction below.
+
+### 6.3 Pseudo-label quality
+
+**How to read the tables** (computed by `scripts/compare_labels.py`). The manually corrected CVAT labels
+(`data/labels_cvat`) are the reference, the pseudo-labels (`labels_v3`) are what is judged. Each pseudo-box is matched
+one-to-one with a corrected box (greedy by IoU, IoU >= 0.5); only frames that have labels in both folders are used.
+- **Corrected boxes**: boxes in the hand-corrected labels (ground truth), what the labeler should have found.
+- **Missed by the labeler**: corrected boxes that no pseudo-box matched (real vehicles not found, the recall side).
+  The % is misses / corrected boxes in that size row.
+- **Judged boxes**: boxes the labeler drew, the ones being judged.
+- **False boxes**: pseudo-boxes that match no corrected box (deleted or replaced during correction, the precision side).
+  The % is false boxes / judged boxes in that row.
+- **Corrected / pseudo boxes** (train table): total corrected boxes / total pseudo-boxes of the video. Fewer corrected
+  than pseudo = the labeler over-drew; more corrected than pseudo = it under-drew.
+- **False boxes >=28 px** (train table): the false-box count for large vehicles only, as false / judged boxes of that size.
+- **Precision** = matched pseudo-boxes / all pseudo-boxes. **Recall** = found corrected boxes / all corrected boxes.
+- Box size = longer side, scaled to a 1920 px long image side (the bins of the evaluation report), unless marked raw px.
+  A size row's corrected and judged counts can differ simply because boxes do not match or are resized across a bin edge.
   
   **Test video 2836001** (ensemble v3 labels judged against the manually corrected labels in `data/labels_cvat/`, IoU>=0.5, 58 frames). Reproduce with
   `python scripts/compare_labels.py --old labels_v3 --new labels_cvat --split test --video 2836001`
@@ -230,6 +327,48 @@ All of them are reported overall and per range:
   FastestDet (`detector/fastestdet.py`, re-implementation of dog-qiuqiu/FastestDet, BSD-3): **234,058 params**, 1 class
   (class branch dropped), stride-16 head, init from the COCO weights in `weights/fastestdet_coco.pth` (loads strictly), input
   and tile multiples of 32, BGR flip inside the model. Loss changes vs upstream are listed in the file docstring.
+
+### 7.1 Architecture changes and parameter counts
+Counted with `sum(p.numel() for p in model.parameters())` (trainable parameters, BatchNorm running statistics not included),
+measured on the code in `detector/` (2026-12-05). Limit: < 500,000.
+
+**CenterNet (`detector/model.py`, `CenterNetLite`) - built from a timm backbone, so "original" = the timm model.**
+
+| Step | Params | Change |
+|---|---|---|
+| timm `mobilenetv3_small_050` as an image classifier | 1,593,224 | original: ImageNet classifier (final 1x1 conv + 1000-class head dominate) |
+| `features_only`, taps at stride 4 / 8 / 16 (`out_indices=(1,2,3)`) | 272,288 | classifier head removed, three feature maps returned |
+| + light FPN and heads | 277,061 | + lateral 1x1 convs to 32 ch (1,728), top-down merge by nearest upsampling, `smooth` and `head_blk` depthwise-separable blocks (1,440 each), heatmap head (33) and regression head (132, outputs w, h, dx, dy); heatmap bias initialised to prior p = 0.1 |
+| **drop the unused stride-32 stages (`blocks[:4]`)** | **80,461** | timm builds and runs every stage after the last tapped one; removing them cut 196,600 params |
+
+Input is normalised with ImageNet mean/std inside the model. The same code was also trained with two wider backbones
+(`cn075`, `cn100`: only the timm name changes, same truncation at stride 16, same neck 32, same heads):
+
+| Backbone (config / run name) | Backbone | Lateral convs | smooth + head block | Heads (hm + reg) | **Total** | Share of 500K |
+|---|---|---|---|---|---|---|
+| `mobilenetv3_small_050` (`cn050`, the main CenterNet) | 75,688 | 1,728 | 2,880 | 165 | **80,461** | 16% |
+| `mobilenetv3_small_075` (`cn075`) | 132,120 | 2,752 | 2,880 | 165 | **137,917** | 28% |
+| `mobilenetv3_small_100` (`cn100`) | 190,520 | 3,008 | 2,880 | 165 | **196,573** | 39% |
+
+The neck and heads cost the same (3,045 params) in all three; the wider backbones only add backbone channels and
+slightly larger lateral convs (their inputs have more channels). 0.17 GMACs at 512x512 is for `cn050` only (not measured for
+the other two). Results of all three are in sections 10-12; they were compared with FastestDet under identical conditions
+(`scripts/run_backbone_comparison.sh`).
+
+**FastestDet (`detector/fastestdet.py`) - re-implementation of dog-qiuqiu/FastestDet, layer names kept so the COCO checkpoint loads.**
+
+| Variant | Params | Changes against the original |
+|---|---|---|
+| Upstream FastestDet (80 COCO classes) | 244,490 | original: ShuffleNetV2 backbone + SPP neck + one stride-16 head (box, objectness and class branches) |
+| **`fastestdet`: final model** | **234,058** | class branch (`cls_layers`, softmax) removed (-10,432) -> 1 class; output = 5 channels [obj, tx, ty, tw, th]; score = obj; classification loss term dropped; loss fixes (IoU-aware objectness target detached and clamped >= 0, eps in SIoU, `>=` in the box filter so a single positive gives no NaN, cells in row/column 0 no longer skipped, W and H handled separately); RGB input flipped to BGR inside the model; input and tile sizes multiples of 32; all remaining weights load strictly from the COCO checkpoint |
+| `fastestdet_s8` (not chosen) | 234,058 | same layers and parameters, finer grid: stride-16 average pooling of P1 removed, P2 and P3 upsampled x2 and x4 (parameter-free `nn.Upsample`) before the SPP neck; output 64x64 instead of 32x32 at 512 px; 4x the neck + head compute; objectness scores inflated, best threshold 0.7 |
+
+Breakdown of the 234,058: backbone (ShuffleNetV2, blocks [4, 8, 4], channels 24-48-96-192) 143,136, SPP neck 75,840, detection head
+15,082. The checkpoint file holds more numbers (252,868 incl. BatchNorm running statistics and the dropped class branch);
+that is not the parameter count.
+
+**Summary:** CenterNet 277,061 -> 80,461 (16% of the budget); FastestDet 244,490 -> 234,058 (47%). Both are far under
+500,000. The final model is FastestDet stride 16 (section 11.3).
 
 - Known risks: heatmaps merge dense neighbours (check recall in traffic jams); very small cars on stride 4 (use inference upscaling).
 
@@ -517,6 +656,45 @@ By size (>=28 / 14-28 / <14 px), AP50: 60 ep 0.363 / 0.178 / 0.000; 15 ep scale 
   so overall AP50 is lower (0.132). Per decision, the main result stays at scale 1.0; scale 1.5 is the option for long range.
 - Precision stays low (about 0.13) and false alarms are in the thousands/min at every setting; the <14 px vehicles are still not detected.
   The next useful step is to look at the false positives (unlabelled vehicles? duplicates?) rather than more epoch/threshold tuning.
+
+### 13.2 Test result by video (final FastestDet, 15 epochs, scale 1.0, thr 0.425)
+Same weights (`runs/fastestdet_final_ep15/last.pt`), tile 640, FOV 74 deg; each video evaluated separately with
+`python -m detector.evaluate --model fastestdet --weights runs/fastestdet_final_ep15/last.pt --split test --video <id> --thr 0.425 --scale 1.0 --tile 640 --tag _v<short id>`
+(reports `runs/fastestdet_final_ep15/report_test_v13722963.*` and `report_test_v2836001.*`). No new tuning; this only splits the
+13.1 test run (the GT counts add up: 490 + 1607 = 2097). Per-video AP50 cannot be averaged into the overall AP50 (0.231), because
+AP is computed over each video's own detections.
+
+| test video | frames | GT | AP50 | detection rate | precision | false alarms/min | tracks detected | TTFD median, s |
+|---|---|---|---|---|---|---|---|---|
+| 13722963 (portrait 1080x1920, oblique) | 184 | 490 | **0.670** | 0.982 | 0.088 | 9759 | 1.00 (13 tracks) | 0.00 |
+| 2836001 (1280x720, oblique) | 58 | 1607 | **0.132** | 0.219 | 0.312 | 4823 | 0.44 (81 tracks) | 0.50 |
+| both (13.1) | 242 | 2097 | 0.231 | 0.397 | 0.126 | 8576 | 0.52 | 0.00 |
+
+By size (no FOV needed), AP50 / detection rate / precision / false alarms per min:
+
+| video | >=28 px (GT) | 14-28 px (GT) | <14 px (GT) |
+|---|---|---|---|
+| 13722963 | 490: 0.676 / 0.982 / 0.116 / 7157 | 0 | 0 |
+| 2836001 | 411: 0.265 / 0.428 / 0.284 / 2750 | 623: 0.239 / 0.283 / 0.345 / 2073 | 573: 0.000 / 0.000 / n/a / 0 |
+
+By estimated distance, FOV 74 deg (the distance model is calibrated on each video's own GT boxes):
+
+| video | range | GT | AP50 | detection rate | precision | false alarms/min | tracks detected | TTFD median, s |
+|---|---|---|---|---|---|---|---|---|
+| 13722963 | 0-200 m | 490 | 0.670 | 0.982 | 0.088 | 9759 | 1.00 | 0.00 |
+| 2836001 | 0-200 m | 224 | 0.447 | 0.598 | 0.504 | 819 | 1.00 | 0.00 |
+| 2836001 | 200-400 m | 775 | 0.150 | 0.276 | 0.363 | 2334 | 0.48 | 0.67 |
+| 2836001 | >400 m | 608 | 0.001 | 0.007 | 0.015 | 1670 | 0.23 | 5.00 |
+
+Reading it:
+- **13722963 (near, large vehicles only) is found almost completely** (detection rate 0.98, every track detected at the first frame,
+  AP50 0.67), but its precision is 0.09 and it causes 9,759 false alarms/min, the main source of the low overall precision.
+  Its labels are the video where the v3 labeler drew 17% false boxes before correction (section 6.3), so unlabelled or merged
+  vehicles may be counted as false positives here; not checked.
+- **2836001 (dense, far, 573 of 1607 GT < 14 px) is the hard video**: detection rate 0.22, AP50 0.13, only 44% of tracks
+  detected, with the first detection after 0.5 s (median); the <14 px vehicles are not found at all. Its precision (0.31) is
+  better than the other video's.
+- The overall AP50 of 0.231 is therefore an average of a near scene that works (0.67) and a far dense scene that does not (0.13).
 
 ## 14. Test results summary: final FastestDet, 60 vs 15 epochs (scale 1.0)
 Test set: 242 frames (2836001 + 13722963), 2097 manually corrected GT vehicles, thr 0.425, tile 640, FOV 74 deg (assumed). Details and the
