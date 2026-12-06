@@ -23,7 +23,12 @@ python -c "import torch; print(torch.cuda.is_available())"   # must print True
 
 ## Data
 
-`data/` and `weights/` are not in git. Put the videos in place and extract frames:
+`data/` and `weights/` are not in git.
+**Download the data from [Google Drive](https://drive.google.com/drive/folders/1upZCcRk1DS7qsedzgVRtfPms4m5mNxXq?usp=sharing)**
+and put its folders into `data/`: `train` and `test` (videos), `images` (extracted frames), `labels_v3` (pseudo-labels),
+`labels_cvat` (manually corrected labels, used for training and evaluation) and `test_predictions` (annotated test frames).
+With them you can skip frame extraction and labelling and go straight to Training.
+Otherwise put the videos in place and extract frames:
 
 ```
 data/train/*.mp4          4 training videos
