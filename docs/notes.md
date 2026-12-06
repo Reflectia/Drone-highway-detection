@@ -388,7 +388,7 @@ that is not the parameter count.
 - Done (validation stage): both validation folds (0-200 m: 8457857, 200-400 m: 8968356) for CenterNet cn050 / cn075 / cn100,
   FastestDet and the stride-8 FastestDet (section 10, 11); threshold tuning per fold (10.1, 11.1); **thresholds fixed as the
   average of the two folds** (11.2, written into `configs/experiment.yaml`); distance-bin tables of all runs refreshed with the
-  latest camera/distance code (section 12, `scripts/rerun_stale_reports.sh`).
+  latest camera/distance code (section 12, re-run with `python -m detector.evaluate`; the helper script was deleted).
 - In progress (started 2026-12-04 17:49): **final FastestDet** (`scripts/run_final_fastestdet.sh`): trains on all train videos
   with no validation (60 epochs, `runs/fastestdet_final/`, log `runs/fastestdet_final.log`; was at epoch 19 at 17:57), then runs
   ONE test evaluation (thr 0.425, scale 1.0, `runs/fastestdet_final_test.log`). Do not start another GPU job meanwhile.
@@ -542,7 +542,7 @@ choice does not depend on the tuned thresholds). Numbers from sections 10 and 11
 
 ## 12. Distance-bin tables, all runs
 All 20 `report_train*.json` files are newer than the last change of `configs/camera.json` (15:51) and of `detector/distance.py` /
-`detector/report.py` (15:04); the nine older reports were re-run (`scripts/rerun_stale_reports.sh`, log `runs/rerun_stale.log`).
+`detector/report.py` (15:04); the nine older reports were re-run with `python -m detector.evaluate` (helper script `rerun_stale_reports.sh` deleted later, log `runs/rerun_stale.log`).
 Overall metrics and size bins did not depend on the distance code and are unchanged. Below: FOV 74 deg (assumed default), per distance
 bin, at thr 0.3; the reports also hold FOV 60 / 90 deg. Bins are distance estimates, so they are **not** the same as the folds' names:
 the 0-200 m video also contains 463 GT vehicles estimated at 200-400 m, and the 200-400 m video's vehicles fall mostly in 200-400 m

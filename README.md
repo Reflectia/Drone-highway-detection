@@ -7,6 +7,7 @@ Full task conditions, decisions and numbers are in [docs/notes.md](docs/notes.md
 **Final model:** FastestDet (234,058 params), fine-tuned from COCO weights on all 4 train videos for 15 epochs,
 tiled inference, thr 0.425, scale 1.0. Test (2 videos, 242 frames, 2097 vehicles): **AP50 0.231**, detection rate 0.397,
 precision 0.126 (AP 0.351 at IoU 0.3). Near vehicles are found well, vehicles under 14 px are not found at all.
+[Final weights (Google Drive)](https://drive.google.com/file/d/1jOklnOHzWiSXP_mX1QCJ2oPwwJqud1NW/view?usp=sharing).
 
 ## Setup
 
@@ -222,6 +223,10 @@ python scripts/tune_thresholds.py --fold 0_200 --out runs/thr_0_200m
 ```
 
 Useful flags: `--scale` (upscale before tiling, for small cars), `--tile`, `--thr`, `--fps`, `--video`, `--tag`.
+
+**Final weights** (`fastestdet_final_ep15`, 15 epochs, 1 MB): [download from Google Drive](https://drive.google.com/file/d/1jOklnOHzWiSXP_mX1QCJ2oPwwJqud1NW/view?usp=sharing).
+Save the file as `runs/fastestdet_final_ep15/last.pt` (`runs/` is not in git) and run the final test command above with
+`--weights runs/fastestdet_final_ep15/last.pt`.
 
 **Why tiled inference (640 px, 25% overlap).** Vehicles are only 10-40 px wide, so
 shrinking the whole frame to the network input size would shrink them to a few pixels; tiles keep their pixels. The overlap
