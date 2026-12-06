@@ -389,6 +389,34 @@ that is not the parameter count.
 
 - Known risks: heatmaps merge dense neighbours (check recall in traffic jams); very small cars on stride 4 (use inference upscaling).
 
+### 7.2 Training settings, loss, augmentation, stability (moved from README)
+- **Settings** (`configs/experiment.yaml`): random 512x512 crops from full frames (100 steps/epoch, batch 16), AdamW (weight decay 1e-4)
+  with a one-cycle LR schedule, 60 epochs, max LR 1e-3 (FastestDet) / 2e-3 (CenterNet).
+- **Loss:** CenterNet = focal loss on the heatmap + 0.1 x L1 size + L1 offset; FastestDet = IoU-aware objectness + SIoU box loss
+  (as upstream, class term dropped).
+- **Augmentation:** 70% of the crops are centred on a labelled vehicle, random scale 0.6-1.5, horizontal flip, brightness/contrast
+  jitter, Gaussian blur (30%), JPEG compression artefacts (30%).
+- **Sanity check:** CenterNet overfits 20 frames to AP50 0.97 (`--overfit 20 --epochs 40`).
+- **Stability.** Training loss falls steadily (FastestDet, 0-200 m fold: 3.28 at epoch 1 -> 2.04 at epoch 5 -> 1.21 at epoch 60), but
+  validation does not follow it. Validation AP50 of FastestDet, every 5 epochs:
+
+  | epoch | 5 | 10 | 15 | 20 | 25 | 30 | 35 | 40 | 45 | 50 | 55 | 60 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | 0-200 m fold (8457857) | **0.602** | 0.533 | 0.519 | 0.543 | 0.496 | 0.541 | 0.538 | 0.493 | 0.548 | 0.539 | 0.533 | 0.542 |
+  | 200-400 m fold (8968356) | 0.018 | 0.046 | 0.020 | 0.027 | 0.018 | 0.036 | 0.072 | 0.055 | 0.043 | 0.079 | 0.065 | **0.080** |
+
+  0-200 m: AP50 peaks at epoch 5 and stays ~0.05 lower (overfitting to the 3 train videos). 200-400 m: very noisy (0.02-0.08), only
+  creeps up. The best epoch differs per fold, hence the 15-epoch final run.
+- **Run scripts:** `run_backbone_comparison.sh` (CenterNet backbones, 200-400 m fold), `run_fastestdet_val.sh` (FastestDet, same fold),
+  `run_fold_0_200m.sh` (all models, 0-200 m fold), `run_final_fastestdet_ep15.sh` (final, all train videos, 15 epochs, then test).
+- **Other commands:** `python scripts/summarize_runs.py cn050_val_8968356 cn075_val_8968356 cn100_val_8968356 fd_val_8968356`
+  (comparison table), `scripts/summarize_distance.py` (distance-bin tables), `scripts/rescore_iou.py --weights ... --thr 0.425 --ious 0.5 0.3`
+  (localisation diagnostic), `scripts/compare_box_sizes.py`, `scripts/visualize_predictions.py`; labeler/CVAT commands: see README Labels.
+- **Test example frames (`data/test_predictions`):** 2836001 f30: 26 GT, 4 found, 22 missed, 13 FP (small far cars missed or boxed too wide);
+  f46: 26 GT, 7 found, 19 missed, 12 FP (trucks found but boxed too large). 13722963 f60: all 4 cars found, 26 FP (duplicate half-height boxes
+  on cars, lamps, signs, litter, one huge box on empty road); f181: all 4 found, 28 FP (half-height duplicates, barriers, signs, lamps,
+  bus shelter, huge boxes on empty road).
+
 ## 8. Environment notes
 - The network intercepts HTTPS. Python used certificates that did not trust it. Fix: Windows CA bundle exported to
   `.venv/win-ca.pem` (pip.ini points to it, `detector/__init__.py` sets `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE`).
