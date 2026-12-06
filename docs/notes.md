@@ -288,6 +288,23 @@ one-to-one with a corrected box (greedy by IoU, IoU >= 0.5); only frames that ha
 - **These are pseudo-labels.** They are reviewed and corrected in **CVAT (run with Docker)**.
   The **test labels corrected by hand**, otherwise the metrics only measure agreement with the labeler.
 
+### 6.4 How much was changed in CVAT (`python scripts/count_label_edits.py`; 8968356: only its 29 corrected frames)
+
+| video | pseudo boxes | corrected boxes | deleted | added | modified |
+|---|---|---|---|---|---|
+| 3405804 (train) | 3665 | 3478 | 260 | 73 | 5 |
+| 5382494 (train) | 1510 | 1226 | 299 | 15 | 11 |
+| 8457857 (train) | 2705 | 2591 | 116 | 2 | 25 |
+| 8968356 (train, 29 frames) | 393 | 1161 | 21 | 789 | 26 |
+| 13722963 (test) | 546 | 490 | 92 | 36 | 11 |
+| 2836001 (test) | 1007 | 1607 | 124 | 724 | 497 |
+| **total** | 9826 | 10553 | **912** | **1639** | 575 |
+
+2551 boxes deleted or added in total. On the train videos I mostly deleted false boxes; on 8968356 and 2836001
+(small far cars) I mostly added missed ones. 497 of the 575 modified boxes are on 2836001.
+Per-video precision/recall of the pseudo-labels (IoU >= 0.5), including 8968356 before the full relabel (old labels held only
+32% of the boxes), are in 6.3.
+
 ## 7. Model (decisions)
 - Candidates discussed: FastestDet and YOLO-FastestV2 (both ~0.25M params, but no stride-8 head).
 - **Main model: CenterNet-style detector** (`detector/`): timm `mobilenetv3_small_050` (ImageNet weights) cut at stride 16,

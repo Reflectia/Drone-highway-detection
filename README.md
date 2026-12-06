@@ -88,15 +88,10 @@ frames are in `data/labels_cvat`). The test videos were corrected first and full
 that is not just agreement with the labeler. The train videos were corrected less carefully, since it is time consuming;
 most of the work there was deleting false boxes. Pseudo-labels judged against my corrected labels (IoU >= 0.5):
 
-| video | frames | pseudo boxes | corrected boxes | precision | recall |
+| split | frames | pseudo boxes | corrected boxes | precision | recall |
 |---|---|---|---|---|---|
-| 3405804 (train) | 147 | 3665 | 3478 | 0.93 | 0.98 |
-| 5382494 (train) | 188 | 1510 | 1226 | 0.80 | 0.99 |
-| 8457857 (train) | 102 | 2705 | 2591 | 0.96 | 1.00 |
-| 8968356 (train, old labels, before my full relabel) | 29 | - | 1161 (full labels) | - | old labels held only 32% of them |
-| **all train** | | 9401 | 8775 | **0.92** | **0.99** |
-| 13722963 (test) | 184 | 546 | 490 | 0.83 | 0.93 |
-| 2836001 (test) | 58 | 1007 | 1607 | 0.88 | 0.55 |
+| train | 553 (466 in `labels_cvat`) | 9401 | 8775 | 0.92 | 0.99 |
+| test | 242 | 1553 | 2097 | 0.86 | 0.64 |
 
 The labeler is good on large vehicles (misses 7% of >= 28 px, but ~18% of its large boxes are false: merged neighbours,
 shadows, lamps) and almost blind to tiny ones (misses 97% of vehicles < 14 px on the test videos). High recall on train only
@@ -107,20 +102,9 @@ missing (YOLOv8x finds 0 vehicles on its motorway even at 3-4x zoom, conf 0.05).
 fully (1161 boxes, ~40 per frame)**, because I use this video as a validation video: with incomplete labels correct detections
 count as false positives and the metrics are unreliable. Its other 87 frames are not used.
 
-**How much I changed** (`python scripts/count_label_edits.py`; 8968356: only its 29 corrected frames):
-
-| video | pseudo boxes | corrected boxes | deleted | added | modified |
-|---|---|---|---|---|---|
-| 3405804 (train) | 3665 | 3478 | 260 | 73 | 5 |
-| 5382494 (train) | 1510 | 1226 | 299 | 15 | 11 |
-| 8457857 (train) | 2705 | 2591 | 116 | 2 | 25 |
-| 8968356 (train, 29 frames) | 393 | 1161 | 21 | 789 | 26 |
-| 13722963 (test) | 546 | 490 | 92 | 36 | 11 |
-| 2836001 (test) | 1007 | 1607 | 124 | 724 | 497 |
-| **total** | 9826 | 10553 | **912** | **1639** | 575 |
-
-2551 boxes deleted or added in total. On the train videos I mostly deleted false boxes; on 8968356 and 2836001 (small far cars) I mostly added
-missed ones. 497 of the 575 modified boxes are on 2836001.
+**How much I changed** (`python scripts/count_label_edits.py`): **912 boxes deleted, 1639 added, 575 modified.** On the train
+videos I mostly deleted false boxes; on 8968356 and 2836001 (small far cars) I mostly added missed ones.
+Per-video tables: `docs/notes.md` sections 6.3 and 6.4.
 
 *Box tightness.* While correcting I drew boxes tighter around cars the model had already found. It matters for the results below: on small far vehicles the trained model draws wider boxes
 than my labels, which turns many correct detections into both a false positive and a miss at IoU 0.5.
