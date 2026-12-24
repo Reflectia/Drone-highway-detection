@@ -2,6 +2,10 @@
 
 > Section numbers are project-wide (see [README.md](README.md) for the map); references like "section 11.2" may point to another file.
 
+> **Sections 13-16 (test) were computed before the box-size decode fix** (boxes about x1.25 too large at tile 640; thresholds 0.425 / 0.55 tuned with that
+> decode) and have not been re-run. Section 12 (validation distance bins) was re-run on 2026-12-24 with the fixed decode: the FastestDet rows changed,
+> CenterNet rows did not. Old table: `runs/old_decode_backup/distance_tables_summary.md`.
+
 ## 12. Distance-bin tables, all runs
 All 20 `report_train*.json` files are newer than the last change of `configs/camera.json` (15:51) and of `detector/distance.py` /
 `detector/report.py` (15:04); the nine older reports were re-run with `python -m detector.evaluate` (helper script `rerun_stale_reports.sh` deleted later, log `runs/rerun_stale.log`).
@@ -24,14 +28,14 @@ and >400 m (no GT in 0-200 m). Empty bins omitted. Saved: `runs/distance_tables_
 | cn100_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.261 | 0.328 | 0.481 | 579 |
 | cn100_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.208 | 0.239 | 0.463 | 2082 |
 | cn100_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.293 | 0.274 | 0.620 | 275 |
-| fd_val_8457857 | 1.0 | 74 | 0-200m | 2128 | 0.603 | 0.682 | 0.410 | 7366 |
-| fd_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.630 | 0.680 | 0.529 | 992 |
-| fd_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.577 | 0.706 | 0.304 | 12134 |
-| fd_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.633 | 0.695 | 0.414 | 1609 |
-| fds8_val_8457857 | 1.0 | 74 | 0-200m | 2128 | 0.655 | 0.780 | 0.299 | 13712 |
-| fds8_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.673 | 0.784 | 0.401 | 1913 |
-| fds8_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.566 | 0.746 | 0.223 | 19581 |
-| fds8_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.638 | 0.767 | 0.304 | 2873 |
+| fd_val_8457857 | 1.0 | 74 | 0-200m | 2128 | 0.640 | 0.691 | 0.396 | 7927 |
+| fd_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.611 | 0.674 | 0.493 | 1133 |
+| fd_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.592 | 0.710 | 0.297 | 12600 |
+| fd_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.625 | 0.687 | 0.395 | 1722 |
+| fds8_val_8457857 | 1.0 | 74 | 0-200m | 2128 | 0.686 | 0.802 | 0.284 | 15155 |
+| fds8_val_8457857 | 1.0 | 74 | 200-400m | 463 | 0.666 | 0.784 | 0.367 | 2206 |
+| fds8_val_8457857 | 1.5 | 74 | 0-200m | 2128 | 0.590 | 0.775 | 0.222 | 20435 |
+| fds8_val_8457857 | 1.5 | 74 | 200-400m | 463 | 0.665 | 0.784 | 0.296 | 3049 |
 | cn050_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.121 | 0.077 | 0.524 | 732 |
 | cn050_val_8968356 | 1.0 | 74 | >400m | 322 | 0.033 | 0.050 | 0.219 | 708 |
 | cn050_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.198 | 0.164 | 0.568 | 1303 |
@@ -44,14 +48,14 @@ and >400 m (no GT in 0-200 m). Empty bins omitted. Saved: `runs/distance_tables_
 | cn100_val_8968356 | 1.0 | 74 | >400m | 322 | 0.010 | 0.009 | 0.059 | 596 |
 | cn100_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.155 | 0.223 | 0.387 | 3674 |
 | cn100_val_8968356 | 1.5 | 74 | >400m | 322 | 0.165 | 0.255 | 0.414 | 1440 |
-| fd_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.111 | 0.168 | 0.338 | 3426 |
-| fd_val_8968356 | 1.0 | 74 | >400m | 322 | 0.012 | 0.034 | 0.103 | 1192 |
-| fd_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.496 | 0.574 | 0.506 | 5847 |
-| fd_val_8968356 | 1.5 | 74 | >400m | 322 | 0.238 | 0.363 | 0.324 | 3029 |
-| fds8_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.086 | 0.201 | 0.080 | 24083 |
-| fds8_val_8968356 | 1.0 | 74 | >400m | 322 | 0.002 | 0.028 | 0.012 | 9298 |
-| fds8_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.373 | 0.590 | 0.111 | 49097 |
-| fds8_val_8968356 | 1.5 | 74 | >400m | 322 | 0.172 | 0.413 | 0.060 | 25783 |
+| fd_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.256 | 0.263 | 0.529 | 2446 |
+| fd_val_8968356 | 1.0 | 74 | >400m | 322 | 0.053 | 0.102 | 0.306 | 931 |
+| fd_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.626 | 0.684 | 0.597 | 4817 |
+| fd_val_8968356 | 1.5 | 74 | >400m | 322 | 0.311 | 0.447 | 0.389 | 2806 |
+| fds8_val_8968356 | 1.0 | 74 | 200-400m | 839 | 0.246 | 0.437 | 0.169 | 22419 |
+| fds8_val_8968356 | 1.0 | 74 | >400m | 322 | 0.015 | 0.112 | 0.047 | 9062 |
+| fds8_val_8968356 | 1.5 | 74 | 200-400m | 839 | 0.553 | 0.758 | 0.139 | 48972 |
+| fds8_val_8968356 | 1.5 | 74 | >400m | 322 | 0.208 | 0.525 | 0.073 | 26615 |
 
 ## 13. Final model: test-set result (FastestDet, stride 16, 234,058 params)
 Trained on all train videos with no validation (`--val none`, 60 epochs; weights `runs/fastestdet_final/last.pt`, there is no best.pt

@@ -95,7 +95,7 @@ that is not the parameter count.
   jitter, Gaussian blur (30%), JPEG compression artefacts (30%).
 - **Sanity check:** CenterNet overfits 20 frames to AP50 0.97 (`--overfit 20 --epochs 40`).
 - **Stability.** Training loss falls steadily (FastestDet, 0-200 m fold: 3.28 at epoch 1 -> 2.04 at epoch 5 -> 1.21 at epoch 60), but
-  validation does not follow it. Validation AP50 of FastestDet, every 5 epochs:
+  validation does not follow it. Validation AP50 of FastestDet, every 5 epochs (logged before the 2026-12-24 box-size decode fix, so these values are lower than a re-evaluation would give; not recomputed):
 
   | epoch | 5 | 10 | 15 | 20 | 25 | 30 | 35 | 40 | 45 | 50 | 55 | 60 |
   |---|---|---|---|---|---|---|---|---|---|---|---|---|

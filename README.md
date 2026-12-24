@@ -5,7 +5,7 @@ Pipeline: extract frames -> pseudo-label -> correct in CVAT -> train -> evaluate
 Full task conditions, decisions and numbers are in [docs/README.md](docs/README.md).
 
 **Final model:** FastestDet (234,058 params), fine-tuned from COCO weights on all 4 train videos for 15 epochs,
-tiled inference, thr 0.425, scale 1.0. Test (2 videos, 242 frames, 2097 vehicles): **AP50 0.231** (details in [Results](#results)).
+tiled inference, thr 0.425, scale 1.0. Test (2 videos, 242 frames, 2097 vehicles): **AP50 0.231**, measured before the box-size decode fix, not re-run since (details in [Results](#results)).
 Near vehicles are found well, vehicles under 14 px are not found at all.
 [Final weights (Google Drive)](https://drive.google.com/file/d/1jOklnOHzWiSXP_mX1QCJ2oPwwJqud1NW/view?usp=sharing).
 
@@ -134,7 +134,8 @@ augmentation (scale, flip, brightness, blur, JPEG). Loss, augmentation details a
 
 **Was training stable?** Training loss falls steadily, but validation AP50 does not follow it. On the 0-200 m fold (8457857) it peaks at
 epoch 5 (0.602) and stays ~0.05 lower afterwards (overfitting to the 3 train videos); on the 200-400 m fold (8968356) it is very noisy
-(0.02-0.08) and only creeps up. So the best epoch differs per fold, which is why the final run was shortened to 15 epochs (see Results).
+(0.02-0.08) and only creeps up. So the best epoch differs per fold, which is why the final run was shortened to 15 epochs (see Results). These curves come from the training logs, written
+before the box-size decode fix (see Model choice); they were not recomputed, so the best epoch may differ with the fixed decode.
 The full curve is in [`docs/04-model-and-training.md`](docs/04-model-and-training.md) 7.2.
 
 **Model choice.** The model was chosen by **AP50 on both validation folds** (threshold-free, so it does not depend on tuning):
@@ -144,25 +145,31 @@ The full curve is in [`docs/04-model-and-training.md`](docs/04-model-and-trainin
 | cn050 (80K) | 0.118 | 0.105 | 0.086 | 0.232 |
 | cn075 (138K) | 0.324 | 0.282 | 0.069 | 0.226 |
 | cn100 (197K) | 0.287 | 0.222 | 0.058 | 0.157 |
-| **fastestdet (234K)** | **0.602** | 0.583 | **0.080** | **0.416** |
-| fastestdet_s8 (234K, finer grid) | 0.655 | 0.576 | 0.058 | 0.318 |
+| **fastestdet (234K)** | **0.631** | 0.594 | **0.194** | **0.527** |
+| fastestdet_s8 (234K, finer grid) | 0.680 | 0.600 | 0.173 | 0.457 |
 
-FastestDet is far ahead of every CenterNet (0.60 vs <= 0.32 on 0-200 m; 0.416 vs 0.232 at scale 1.5 on 200-400 m). The stride-8 variant has the
-best single number but is worse at 200-400 m, needs a very high threshold (0.7) and is not the published architecture. Capacity is not the
+FastestDet is far ahead of every CenterNet (0.63 vs <= 0.32 on 0-200 m; 0.527 vs 0.232 at scale 1.5 on 200-400 m). The stride-8 variant has the
+best single number on 0-200 m but is worse at 200-400 m, needs a high threshold (0.6-0.8) and is not the published architecture. Capacity is not the
 limit for CenterNet (the smallest backbone is best on 200-400 m). **Scale 1.5** (upscaling the frame before tiling) helps every model on the
-200-400 m fold (FastestDet 0.080 -> 0.416: the vehicles are tiny) and is equal or worse on the 0-200 m fold (vehicles already large).
+200-400 m fold (FastestDet 0.194 -> 0.527: the vehicles are tiny) and is equal or worse on the 0-200 m fold (vehicles already large).
 Caveat: the validation sets are small (29 and 102 frames) and 8968356 is only partly labelled, so close models are not clearly separable.
+FastestDet numbers were re-computed after fixing the box-size decode (predicted boxes were scaled by the 640 px tile instead of the 512 px training crop, about x1.25 too large); before the fix FastestDet scored 0.602 / 0.583 / 0.080 / 0.416 and stride 8 0.655 / 0.576 / 0.058 / 0.318.
 
 **Threshold tuning** (`scripts/tune_thresholds.py`): predictions are kept from score 0.05 and thresholds 0.05-0.8 are scored; the threshold with the best F1
-(detection rate vs precision) is picked per fold. Decision: **one threshold per model = average of the two folds**, final run at scale 1.0.
-FastestDet rows (all rows: [`docs/05-validation-and-thresholds.md`](docs/05-validation-and-thresholds.md) 10.1, 11.1, 11.2):
+(detection rate vs precision) is picked per fold. Decision: **one threshold per model = average of the two folds**, final run at scale 1.0
+(best per fold at scale 1.0: 0.20 / 0.60 -> **0.40**; at scale 1.5: 0.40 / 0.60 -> **0.50**; all rows:
+[`docs/05-validation-and-thresholds.md`](docs/05-validation-and-thresholds.md) 10.1, 11.1, 11.2). FastestDet, without tuning (default thr 0.3) and with the used
+threshold (detection rate / precision / F1 / false alarms per minute):
 
-| model | scale | best thr 200-400 m | best thr 0-200 m | **used** | F1 at best thr 200-400 m | F1 at best thr 0-200 m |
+| fold | scale | AP50 | without tuning, thr 0.3 | **used thr** | with tuning, at the used thr | best-F1 thr of this fold (F1) |
 |---|---|---|---|---|---|---|
-| fastestdet | 1.0 | 0.25 | 0.60 | **0.425** | 0.184 | 0.630 |
-| fastestdet | 1.5 | 0.50 | 0.60 | 0.55 | 0.514 | 0.604 |
+| 200-400 m | 1.0 | 0.192 | 0.219 / 0.483 / 0.301 / 3377 | **0.40** | 0.177 / 0.526 / 0.264 / 2297 | 0.20 (0.315) |
+| 200-400 m | 1.5 | 0.526 | 0.618 / 0.539 / 0.576 / 7622 | **0.50** | 0.542 / 0.665 / 0.597 / 3935 | 0.40 (0.598) |
+| 0-200 m | 1.0 | 0.631 | 0.688 / 0.410 / 0.514 / 9060 | **0.40** | 0.641 / 0.520 / 0.574 / 5414 | 0.60 (0.642) |
+| 0-200 m | 1.5 | 0.594 | 0.706 / 0.311 / 0.431 / 14322 | **0.50** | 0.600 / 0.547 / 0.572 / 4546 | 0.60 (0.605) |
 
-Tuning cut false alarms/min by 5-10x on the 0-200 m fold (FastestDet: 8358 -> 1468) at a lower detection rate (0.68 -> 0.53).
+The averaged threshold is a compromise: it is above the best one on 200-400 m at scale 1.0 (detection rate 0.18 vs 0.26 at thr 0.20) and below the best one on
+0-200 m. At each fold's own best-F1 threshold, tuning cuts false alarms/min by 5-10x on the 0-200 m fold at scale 1.0 (9060 -> 1401) at a lower detection rate (0.69 -> 0.55).
 The thresholds were tuned on the same frames they are reported on, so those numbers are optimistic; only the thresholds go to the test.
 
 *To improve:* more and longer-range training data, validation on a fully labelled long-range video, tune LR/loss weights.
@@ -206,6 +213,8 @@ Per-video settings and the view each video was assigned: [`docs/02-data-and-dist
 2836001 was added to the test set because the task needs metrics for both 0-200 m and 200-400 m.
 
 ## Results
+
+**Note:** the test numbers in this section were computed *before* the box-size decode fix (see Model choice), with thr 0.425 / 0.55 tuned on the old decode. The validation tables above are re-computed; the test has not been re-run (it would be a third look at the test set).
 
 Compare runs and diagnose the test result:
 

@@ -59,7 +59,8 @@ models:
     lr: 1.0e-3
     tile: 640                  # multiple of 32
     scale: 1.0
-    thr: 0.425                 # average of the two folds' best-F1 thresholds at scale 1.0 (docs/notes.md 11.2)
+    thr: 0.40                  # average of the two folds' best-F1 thresholds at scale 1.0 (docs/05 11.2); 0.50 for scale 1.5 (pass --thr 0.5 --scale 1.5)
+                               # tuned after the box-size decode fix (train_size); the earlier 0.425 / 0.55 were tuned with the old decode
 
   fastestdet_s8:               # FastestDet, MODIFIED: stride-8 grid (not the published architecture)
     type: fastestdet

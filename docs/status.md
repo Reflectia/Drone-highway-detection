@@ -19,5 +19,8 @@
 - Done (write-up): results, assumptions (FOV 74 deg with the 60/90 deg sensitivity, 4.5 m car, camera/distance settings per video,
   incomplete-label caveats) are in the main `README.md` (Eval setup, Results). Note: test video 13722963 is top-down by eye, but the
   script decides oblique (section 4).
+- Done (2026-12-24): box-size decode fix (`FastestDet.train_size`, was x1.25 too large at tile 640). Validation re-run for FastestDet (sections 10-12, thresholds
+  re-tuned: 0.40 at scale 1.0, 0.50 at scale 1.5, set in `configs/experiment.yaml`). **Not yet re-run: the test results (13-16) and the per-epoch
+  validation curves in 7.2**; the 15-epoch choice may need a second look.
 - Next: see "What next" in the main `README.md` (false positives on test, box-size bias, long range, other architectures, complete
   the labels of 3405804 and 8968356).
