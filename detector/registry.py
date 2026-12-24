@@ -12,6 +12,7 @@ from .model import CenterNetLite
 
 MAX_PARAMS = 500_000
 RUN_KEYS = ("imgsz", "lr", "tile", "scale", "thr")  # per-model run defaults; everything else is a build argument
+# (exception: fastestdet also stores imgsz in the checkpoint spec, its decode needs the training crop size)
 
 TYPES = {
     # type: (build function(build_kwargs, pretrained) -> nn.Module, dataset target encoder, build keys)
@@ -19,8 +20,9 @@ TYPES = {
                                                 neck_ch=kw.get("neck_ch", 32)),
                   make_targets, ("backbone", "pretrained", "neck_ch")),
     "fastestdet": (lambda kw, pre: FastestDet(init=kw.get("init", "coco") if pre else "none",
-                                              stride=kw.get("stride", 16)),
-                   fastestdet_encoder, ("init", "stride")),
+                                              stride=kw.get("stride", 16),
+                                              train_size=kw.get("imgsz", 512)),
+                   fastestdet_encoder, ("init", "stride", "imgsz")),
 }
 
 

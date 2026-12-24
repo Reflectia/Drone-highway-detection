@@ -144,13 +144,15 @@ class FastestDet(nn.Module):
 
     loss_names = ("iou", "obj")
 
-    def __init__(self, init="coco", stride=STRIDE):
-        """stride 16 = upstream design. stride 8 = finer grid: P1 is not pooled, P2 / P3 are upsampled x2 / x4
+    def __init__(self, init="coco", stride=STRIDE, train_size=512):
+        """train_size = crop size used in training (config `imgsz`): the size head predicts a fraction of it, see decode.
+        stride 16 = upstream design. stride 8 = finer grid: P1 is not pooled, P2 / P3 are upsampled x2 / x4
         (same layers and parameter count, 4x the neck + head compute)."""
         super().__init__()
         if stride not in (8, 16):
             raise ValueError(f"stride must be 8 or 16, got {stride!r}")
         self.stride = stride
+        self.train_size = train_size
         chans = [-1, 24, 48, 96, 192]
         self.backbone = ShuffleNetV2([4, 8, 4], chans)
         self.upsample = nn.Upsample(scale_factor=2, mode="nearest")
@@ -192,8 +194,10 @@ class FastestDet(nn.Module):
         s = self.stride
         cx = (out[:, 1].tanh() + gx) * s
         cy = (out[:, 2].tanh() + gy) * s
-        bw = out[:, 3].sigmoid() * (w * s)
-        bh = out[:, 4].sigmoid() * (h * s)
+        # The loss trains w, h as a fraction of the TRAINING crop (train_size); scaling by the input size (w * s) would
+        # inflate boxes by input / train_size (tile 640 vs crop 512 = x1.25).
+        bw = out[:, 3].sigmoid() * self.train_size
+        bh = out[:, 4].sigmoid() * self.train_size
         boxes = torch.stack([cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2], -1).reshape(b, h * w, 4)
         scores, idx = obj.reshape(b, -1).topk(min(4 * k, h * w))
         return boxes.gather(1, idx[..., None].expand(-1, -1, 4)), scores

@@ -52,6 +52,7 @@ def main():
         spec["backbone"] = backbone
     if no_pre:
         spec["pretrained"], spec["init"] = False, "none"
+    spec["imgsz"] = a["imgsz"]  # crop size actually used (CLI wins); stored in the checkpoint, FastestDet.decode needs it
     random.seed(0)
     torch.manual_seed(0)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
