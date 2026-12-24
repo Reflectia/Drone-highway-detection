@@ -2,7 +2,7 @@
 
 Single-class (`vehicle`) detector for drone video, with fewer than 500,000 parameters.
 Pipeline: extract frames -> pseudo-label -> correct in CVAT -> train -> evaluate.
-Full task conditions, decisions and numbers are in [docs/notes.md](docs/notes.md).
+Full task conditions, decisions and numbers are in [docs/README.md](docs/README.md).
 
 **Final model:** FastestDet (234,058 params), fine-tuned from COCO weights on all 4 train videos for 15 epochs,
 tiled inference, thr 0.425, scale 1.0. Test (2 videos, 242 frames, 2097 vehicles): **AP50 0.231** (details in [Results](#results)).
@@ -49,7 +49,7 @@ python scripts/extract_frames.py --fps 3 --splits train
 | train | 5382494-hd_1920_1080_24fps | oblique | 188 | train |
 | train | 8457857-hd_1920_1080_24fps | top-down | 102 | train; validation fold 0-200 m |
 | train | 8968356-hd_1920_1080_30fps | oblique, longest range | 116 (29 fully labelled) | train; validation fold 200-400 m |
-| test | 13722963_1080_1920_30fps | oblique, portrait 1080x1920, close range | 184 | test |
+| test | 13722963_1080_1920_30fps | top-down by eye, **script decides oblique** (see Distances), portrait 1080x1920, close range | 184 | test |
 | test | 2836001-hd_1920_1080_24fps | oblique, highway, long range (file is 1280 px wide) | 58 | test (added to cover 200-400 m) |
 
 Splits are always by video, never by frame.
@@ -72,7 +72,7 @@ python scripts/compare_labels.py --old labels_v3 --new labels_cvat --split test 
 3-13 px, so a single plain pass finds almost nothing. SAHI tiling (320 px tiles) fixes the resolution; two different models
 (CNN + transformer) with flip TTA give 4 views, and WBF keeps a box only if at least 2 of the 4 agree. SAHI + YOLOv8x alone
 missed many vehicles; the ensemble gave much better recall. The output is a starting point, not the final label.
-Parameters, voting rule and other scripts (`auto_label.py`, `make_candidates.py`): `docs/notes.md` 6.1-6.2.
+Parameters, voting rule and other scripts (`auto_label.py`, `make_candidates.py`): [`docs/03-labeling.md`](docs/03-labeling.md) 6.1-6.2.
 
 **What I corrected in CVAT (run with Docker).** All 6 videos (553 train + 242 test frames were pseudo-labelled; 466 train + 242 test
 frames are in `data/labels_cvat`). The test videos were corrected first and fully, because honest metrics need ground truth
@@ -93,7 +93,7 @@ shows that labeler and I share the same blind spot, so train labels are *not* gu
 
 **How much I changed** (`python scripts/count_label_edits.py`): **912 boxes deleted, 1639 added, 575 modified.** On the train
 videos I mostly deleted false boxes; on 8968356 and 2836001 (small far cars) I mostly added missed ones.
-Per-video tables: `docs/notes.md` sections 6.3 and 6.4.
+Per-video tables: [`docs/03-labeling.md`](docs/03-labeling.md) sections 6.3 and 6.4.
 
 *Box tightness.* While correcting I drew boxes tighter around cars the model had already found. It matters for the results below: on small far vehicles the trained model draws wider boxes
 than my labels, which turns many correct detections into both a false positive and a miss at IoU 0.5.
@@ -110,7 +110,7 @@ python -m detector.train --val 8968356-hd_1920_1080_30fps                 # vali
 bash scripts/run_final_fastestdet_ep15.sh                                 # final: all train videos, 15 epochs, then test
 ```
 
-Other run scripts and the comparison commands: `docs/notes.md` 7.2.
+Other run scripts and the comparison commands: [`docs/04-model-and-training.md`](docs/04-model-and-training.md) 7.2.
 
 **Models.** Hard constraint: < 500,000 parameters. Candidates were FastestDet and YOLO-FastestV2 (both ~0.25M params, a single
 stride-16 head), and a custom CenterNet-style detector. Pruning YOLO below 500K was discarded: it would need training from
@@ -130,12 +130,12 @@ folds, tiled inference, metrics): **CenterNet**, because its stride-4 head suits
 5382494 + 8457857). These runs are for choosing the model, threshold and epochs. The final model trains on all 4 videos.
 
 **Settings** (`configs/experiment.yaml`): random 512x512 crops (70% centred on a vehicle), AdamW with one-cycle LR, 60 epochs, strong
-augmentation (scale, flip, brightness, blur, JPEG). Loss, augmentation details and the CenterNet overfit check: `docs/notes.md` 7.2.
+augmentation (scale, flip, brightness, blur, JPEG). Loss, augmentation details and the CenterNet overfit check: [`docs/04-model-and-training.md`](docs/04-model-and-training.md) 7.2.
 
 **Was training stable?** Training loss falls steadily, but validation AP50 does not follow it. On the 0-200 m fold (8457857) it peaks at
 epoch 5 (0.602) and stays ~0.05 lower afterwards (overfitting to the 3 train videos); on the 200-400 m fold (8968356) it is very noisy
 (0.02-0.08) and only creeps up. So the best epoch differs per fold, which is why the final run was shortened to 15 epochs (see Results).
-The full curve is in `docs/notes.md` 7.2.
+The full curve is in [`docs/04-model-and-training.md`](docs/04-model-and-training.md) 7.2.
 
 **Model choice.** The model was chosen by **AP50 on both validation folds** (threshold-free, so it does not depend on tuning):
 
@@ -155,7 +155,7 @@ Caveat: the validation sets are small (29 and 102 frames) and 8968356 is only pa
 
 **Threshold tuning** (`scripts/tune_thresholds.py`): predictions are kept from score 0.05 and thresholds 0.05-0.8 are scored; the threshold with the best F1
 (detection rate vs precision) is picked per fold. Decision: **one threshold per model = average of the two folds**, final run at scale 1.0.
-FastestDet rows (all rows: `docs/notes.md` 10.1, 11.1, 11.2):
+FastestDet rows (all rows: [`docs/05-validation-and-thresholds.md`](docs/05-validation-and-thresholds.md) 10.1, 11.1, 11.2):
 
 | model | scale | best thr 200-400 m | best thr 0-200 m | **used** | F1 at best thr 200-400 m | F1 at best thr 0-200 m |
 |---|---|---|---|---|---|---|
@@ -172,7 +172,7 @@ The thresholds were tuned on the same frames they are reported on, so those numb
 Metrics (in priority order): mAP@0.5, detection rate, precision, false alarms per minute, time to first detection.
 Each is reported overall and by distance (0-200 m, 200-400 m, >400 m).
 Distance is estimated from box size; camera/FOV assumptions are in `configs/camera.json`.
-Inference is tiled (640 px, 25% overlap). Thresholds are tuned on validation folds only; **run the test split once.**
+Inference is tiled (640 px, 25% overlap). Thresholds are tuned on validation folds only; **run the test split once per final model** (it was opened twice: 60 and 15 epochs, see Results).
 
 ```
 python -m detector.evaluate --model fastestdet --weights runs/<run>/best.pt --split train --video 8968356-hd_1920_1080_30fps   # validation video
@@ -195,13 +195,14 @@ Report code: `detector/report.py`.
 
 **Distances.** No camera metadata or FOV is available for any video, so distances are estimated with a pinhole model:
 `f_px = (long image side / 2) / tan(FOV / 2)` and `d = f_px x 4.5 m / box size in px` (longer box side = a 4.5 m car).
-**Assumptions:** FOV 74 deg along the longer side (sensitivity table at 60 / 90 deg is in every report), reference car 4.5 m
+**Assumptions:** FOV 74 deg along the longer side (sensitivity at 60 / 90 deg: table in Results, and in every report), reference car 4.5 m
 (trucks/buses are under-estimated, motorcycles over-estimated). A wrong FOV moves all bins.
 Oblique videos use a fit of box size vs image row, top-down videos (3405804, 8457857) a median box size within +-2 s of each frame
 (`configs/camera.json`, `view: auto`). The fit uses the video's own GT boxes, so wrong or missing labels give wrong distances.
-Per-video settings and the view each video was assigned: `docs/notes.md` 4.
+**Test video 13722963 is top-down by eye, but the script classifies it as oblique** (R2 0.94, size ratio 1.6: box size grows with image row because of the camera tilt), so its distances come from the size-vs-row fit, not from one distance per video. All its 490 GT vehicles land in 0-200 m; if the view were forced to `topdown` (`view` in `configs/camera.json`), its bins could change. Test 2836001 is oblique by both eye and script.
+Per-video settings and the view each video was assigned: [`docs/02-data-and-distance.md`](docs/02-data-and-distance.md) 4.
 
-**Protocol.** The final model is trained on all 4 train videos and evaluated once on the 2 test videos (hand-corrected labels, see Labels).
+**Protocol.** The final model is trained on all 4 train videos and evaluated once on the 2 test videos (hand-corrected labels, see Labels); this was done for two final models (60 and 15 epochs), so the test set was opened twice.
 2836001 was added to the test set because the task needs metrics for both 0-200 m and 200-400 m.
 
 ## Results
@@ -213,7 +214,7 @@ python scripts/rescore_iou.py --weights runs/fastestdet_final_ep15/last.pt --thr
 python scripts/visualize_predictions.py                                                                 # draw predictions on frames
 ```
 
-Other summary scripts (`summarize_runs.py`, `summarize_distance.py`, `compare_box_sizes.py`): `docs/notes.md` 7.2.
+Other summary scripts (`summarize_runs.py`, `summarize_distance.py`, `compare_box_sizes.py`): [`docs/04-model-and-training.md`](docs/04-model-and-training.md) 7.2.
 
 **Final model:** FastestDet, 15 epochs, thr 0.425, scale 1.0, IoU 0.5, on the 242 test frames (2097 GT vehicles). Trained on all 4 train videos.
 
@@ -225,13 +226,31 @@ Other summary scripts (`summarize_runs.py`, `summarize_distance.py`, `compare_bo
 
 (per-video AP cannot be averaged into the overall AP: AP is computed over each video's own detections.)
 
-By estimated distance (FOV 74 deg) and  overall:
+By estimated distance, final model (15 epochs, scale 1.0, thr 0.425, FOV 74 deg):
 
 | range | GT | AP50 | detection rate | precision |
 |---|---|---|---|---|
 | 0-200 m | 714 | 0.560 | 0.861 | 0.107 |
 | 200-400 m | 775 | 0.150 | 0.276 | 0.363 |
 | >400 m | 608 | 0.001 | 0.007 | 0.015 |
+
+*Sensitivity to the assumed FOV* (same predictions, only the distance bins move; AP50 / detection rate / precision):
+
+| range | FOV 60 deg (GT) | FOV 74 deg, used (GT) | FOV 90 deg (GT) |
+|---|---|---|---|
+| 0-200 m | 0.670 / 0.982 / 0.088 (490) | 0.560 / 0.861 / 0.107 (714) | 0.473 / 0.764 / 0.124 (967) |
+| 200-400 m | 0.323 / 0.498 / 0.476 (629) | 0.150 / 0.276 / 0.363 (775) | 0.041 / 0.110 / 0.200 (844) |
+| >400 m | 0.008 / 0.040 / 0.083 (978) | 0.001 / 0.007 / 0.015 (608) | 0.001 / 0.003 / 0.006 (286) |
+
+A wider FOV puts vehicles in nearer bins (distance is proportional to the focal length), so the bin sizes and each bin's AP50 change a lot; the overall result does not. Read the distance tables as relative (near vs far), not as metres.
+
+*Same, scale 1.0 vs 1.5 by distance* (15 epochs, FOV 74 deg; AP50 / detection rate / precision; thr 0.425 and 0.55):
+
+| range | scale 1.0 | scale 1.5 |
+|---|---|---|
+| 0-200 m (714) | **0.560** / 0.861 / 0.107 | 0.218 / 0.828 / 0.093 |
+| 200-400 m (775) | 0.150 / 0.276 / 0.363 | **0.285** / 0.381 / 0.523 |
+| >400 m (608) | 0.001 / 0.007 / 0.015 | **0.013** / 0.058 / 0.126 |
 
 *15 vs 60 epochs, scale 1.0 vs 1.5.*
 
@@ -254,13 +273,13 @@ The main result stays at scale 1.0; scale 1.5 is the option if only long range m
 | 15 epochs | 0.5 | 0.231 | 0.397 | 0.126 | 8576 | 0.560 | 0.150 | 0.001 |
 | 15 epochs | 0.3 | **0.351** | 0.584 | 0.186 | 7993 | 0.667 | **0.650** | 0.032 |
 
-At IoU 0.3 the 200-400 m range goes from AP 0.15-0.22 to 0.65-0.73 (precision 0.44 -> 0.88 for the 60-epoch model, see `docs/notes.md` 15): those vehicles are mostly found, but with too large boxes.
+For the final 15-epoch model, loosening IoU from 0.5 to 0.3 takes the 200-400 m range from AP 0.150 to 0.650, detection rate 0.276 -> 0.623 and precision 0.363 -> 0.816 (per-range table: [`docs/06-test-results.md`](docs/06-test-results.md) 15): those vehicles are mostly found, but with too large boxes.
 The model is therefore not as bad as AP50 alone suggests. My expectation is that the localisation of far objects would improve if the camera were closer
 (larger objects, less sensitive IoU); this is a hypothesis, I have not tested it.
 
 *Predicted vs labelled box size* (`scripts/compare_box_sizes.py`): predicted boxes are about x1.22 too wide and tall on every train video,
 so this is a model/decoding bias and not only a test-label issue. It is stronger on 2836001 (area x2.0; only 44% of pairs reach IoU 0.5, 91% reach 0.3).
-On the top-down video 13722963 the height is only **x0.49** (a car split into two partial boxes). Per-video numbers: `docs/notes.md` 16.
+On the top-down video 13722963 the height is only **x0.49** (a car split into two partial boxes). Per-video numbers: [`docs/06-test-results.md`](docs/06-test-results.md) 16.
 
 Examples from `data/test_predictions` (green = found GT, yellow = missed GT, red = false positive; annotated frames are in
 `data/test_predictions/`, not in git):
